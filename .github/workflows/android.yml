@@ -1,0 +1,129 @@
+name: Android APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/android.yml']
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '21' }
+      - name: Build
+        shell: bash
+        run: |
+          exec > >(tee build.log) 2>&1
+          N=src/native/nota.engine
+          git config user.email ci@example.com; git config user.name ci
+          git fetch -q https://github.com/adrvvip/nota-android 54e4fc0f6bb086d0e5d68651791c3fafdd6428ee
+          git merge --no-commit --no-ff FETCH_HEAD || true
+          git checkout HEAD -- $N/CMakeLists.txt $N/cmake
+          git checkout --ours .github/workflows/android.yml 2>/dev/null || true
+          cat > x.py <<'PY'
+          import re
+          pat=re.compile(r'<<<<<<< HEAD\n(.*?)=======\n(.*?)>>>>>>> [0-9a-f]+\n',re.S)
+          def res(f,fn): s=open(f).read(); open(f,'w').write(pat.sub(fn,s))
+          A='src/managed/Nota.App/'; N='src/native/nota.engine/'
+          res(A+'ClipPropsView.cs',lambda m:m[1])
+          res(A+'Nota.App.csproj',lambda m:m[1]+m[2])
+          res(A+'TrackInspectorView.cs',lambda m:m[2]+'        var track = _tracks.FindById(id);\n')
+          s=open(A+'Nota.App.csproj').read()
+          s=re.sub(r'<AndroidNativeLibrary Include="\$\(NotaAndroidNativeDir\)/arm64-v8a/[^>]*/>','<AndroidNativeLibrary Include="$(NotaAndroidNativeDir)/arm64-v8a/*.so" Abi="arm64-v8a" />',s).replace('<SupportedOSPlatformVersion>26<','<SupportedOSPlatformVersion>28<')
+          open(A+'Nota.App.csproj','w').write(s)
+          src=open(N+'src/audio_io/android/Midi_android.cpp').read()
+          sigs=re.findall(r'^extern "C" NOTA_API void nota_android_midi_\w+\(.*?\)+ \{',src,re.M|re.S); assert len(sigs)==4
+          open(N+'modules/c_abi/src/abi_pluginscanner.cpp','a').write('\n// Android USB MIDI is not wired to the new MIDI driver layer yet: these keep the app loading.\n'+''.join(x+'}\n' for x in sigs))
+          p=A+'ClipPropsView.cs'; s=open(p).read()
+          if 'using static' in s and 'ClipEditorKit' in s: open(p,'w').write(re.sub(r'(?<![.\w])Mono\(',"ClipEditorKit.Mono(",s))
+          PY
+          python3 x.py
+          cat > p.py <<'PY'
+          import re
+          R='src/native/nota.engine/'
+          def sub(f,old,new):
+              s=open(R+f).read(); assert old in s,(f,old); open(R+f,'w').write(s.replace(old,new,1))
+          sub('cmake/dependencies.cmake','CPMAddPackage(\n    NAME JUCE','if(NOT NOTA_NO_JUCE)\nCPMAddPackage(\n    NAME JUCE')
+          s=open(R+'cmake/dependencies.cmake').read(); i=s.index('NAME JUCE'); j=s.index('\n)\n',i)+3
+          open(R+'cmake/dependencies.cmake','w').write(s[:j]+'endif()\n'+s[j:])
+          sub('modules/pluginhost/CMakeLists.txt','set(NOTA_HOST_JUCE_DEFS','''if(NOTA_NO_JUCE)
+            nota_add_shared_module(nota_pluginhost ALIAS pluginhost OUTPUT_NAME nota_pluginhost EXPORT_MACRO NOTA_PLUGINHOST
+              PUBLIC_HEADERS ${NOTA_PLUGINHOST_PUBLIC_HEADERS}
+              SOURCES src/PluginHostBackendRegistry.cpp src/PluginHostModule.cpp src/NoPlugins.cpp)
+            target_link_libraries(nota_pluginhost PUBLIC nota::dsp nota::math PRIVATE nota::core)
+            return()
+          endif()
+          set(NOTA_HOST_JUCE_DEFS''')
+          sub('modules/engine/CMakeLists.txt','PRIVATE pthread dl m)','PRIVATE dl m)')
+          open(R+'modules/pluginhost/src/NoPlugins.cpp','w').write('''#include "nota/pluginhost/PluginHostModule.h"
+          #include "nota/dsp/Device.h"
+          #include "nota/dsp/Instrument.h"
+          namespace nota::pluginhost {
+          namespace detail {
+          void registerJuceHostBackends(PluginHostBackendRegistry&) {}
+          void registerVst2HostBackend(PluginHostBackendRegistry&) {}
+          }
+          using I=std::shared_ptr<dsp::Instrument>; using D=std::shared_ptr<dsp::Device>; using P=PluginHostImpl;
+          P::PluginHostImpl(std::shared_ptr<dsp::IPluginCatalog> c, PluginHostBackendRegistry* r)
+            : catalog_(std::move(c)), registry_(r ? r : &PluginHostBackendRegistry::instance()) {}
+          P::~PluginHostImpl() = default;
+          void P::setCatalog(std::shared_ptr<dsp::IPluginCatalog> c) { std::lock_guard l(catalogMutex_); catalog_=std::move(c); }
+          std::shared_ptr<dsp::IPluginCatalog> P::catalog() const { std::lock_guard l(catalogMutex_); return catalog_; }
+          PluginHostBackendRegistry& P::backendRegistry() const noexcept { return *registry_; }
+          I P::createInstrument(int32_t,double,int32_t) { return {}; }
+          D P::createEffect(int32_t,double,int32_t) { return {}; }
+          I P::createInstrumentById(const std::string&,double,int32_t) { return {}; }
+          D P::createEffectById(const std::string&,double,int32_t) { return {}; }
+          dsp::PluginLoadsServiced P::servicePluginLoads() { return {}; }
+          int32_t P::pendingPluginLoads() const { return 0; }
+          void P::setPluginAutoloadScope(bool) {}
+          std::string P::takeFrozenPluginNotice() { return {}; }
+          void P::setAudioWorkgroup(void*) {}
+          void P::pumpMessageThreadIfNeeded() {}
+          bool P::openTestWindow() { return false; }
+          int32_t P::pumpMessages() { return 0; }
+          }
+          ''')
+          c='modules/pluginscanner/CMakeLists.txt'
+          sub(c,'    src/backends/juce/JucePluginFormatBackend.cpp\n)','    src/NoJuce.cpp\n)')
+          sub(c,'        juce::juce_audio_processors\n        juce::juce_recommended_config_flags\n','')
+          open(R+'modules/pluginscanner/src/NoJuce.cpp','w').write('#include "nota/pluginscanner/PluginFormatRegistry.h"\nnamespace nota::pluginscanner::detail { void registerJuceFormatBackends(PluginFormatRegistry&) {} }\n')
+          c='modules/io/CMakeLists.txt'
+          s=open(R+c).read().replace('__LINUX_ALSA__','__RTMIDI_DUMMY__').replace('asound pthread dl m','dl m log'); open(R+c,'w').write(s)
+          sub('modules/io/src/audio/drivers/nota_miniaudio.h','#elif defined(__linux__)\n#define MA_ENABLE_PULSEAUDIO','#elif defined(__ANDROID__)\n#define MA_ENABLE_AAUDIO\n#define MA_ENABLE_OPENSL\n#elif defined(__linux__)\n#define MA_ENABLE_PULSEAUDIO')
+          f=R+'modules/engine/src/render/HybridBufferController.cpp'
+          s=open(f).read(); assert 'std::atomic_ref<' in s
+          s=s.replace('std::atomic_ref<','NotaRef<').replace('namespace nota::detail {','''#include <atomic>
+          namespace {
+          template <class T> struct NotaRef {
+              static constexpr bool is_always_lock_free = __atomic_always_lock_free(sizeof(T), 0);
+              static constexpr unsigned long required_alignment = alignof(T);
+              T* p; explicit NotaRef(T& v) : p(&v) {}
+              T load(std::memory_order o) const { T r; __atomic_load(p, &r, static_cast<int>(o)); return r; }
+              void store(T v, std::memory_order o) const { __atomic_store(p, &v, static_cast<int>(o)); }
+          };
+          }
+          namespace nota::detail {''',1)
+          open(f,'w').write(s)
+          PY
+          python3 p.py
+          git rm -rqf $N/pluginhost/android $N/src/audio_io 2>/dev/null || true
+          rm -rf $N/pluginhost/android $N/src/audio_io
+          echo y | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" >/dev/null
+          NDK=$ANDROID_HOME/ndk/28.2.13676358
+          dotnet workload install android
+          cmake -S $N -B b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DNOTA_NO_JUCE=ON -DNOTA_BUILD_TESTS=OFF -DNOTA_ENABLE_LTO=OFF -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--undefined-version
+          ninja -C b nota_engine
+          D=$N/build-android/arm64-v8a; mkdir -p $D
+          find b -name '*.so' -exec cp {} $D \;
+          cp $NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $D
+          dotnet publish src/managed/Nota.App/Nota.App.csproj -c Release -f net10.0-android -p:NotaAndroid=true -p:AndroidSdkDirectory=$ANDROID_HOME -o out
+      - if: failure()
+        name: Summarize errors
+        run: |
+          grep -E 'error [A-Z]+[0-9]+|: (fatal )?error:|CMake Error|fatal:' build.log | sed "s|$PWD/||" | sort -u | head -10 | while read -r l; do echo "::error::$l"; done
+      - uses: actions/upload-artifact@v4
+        with: { name: nota-android, path: out/*-Signed.apk }
