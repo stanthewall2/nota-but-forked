@@ -29,16 +29,22 @@ jobs:
           def res(f,fn): s=open(f).read(); open(f,'w').write(pat.sub(fn,s))
           A='src/managed/Nota.App/'; N='src/native/nota.engine/'
           res(A+'ClipPropsView.cs',lambda m:m[1])
-          res(A+'Nota.App.csproj',lambda m:m[1]+m[2])
+          res(A+'Nota.App.csproj',lambda m:m[1]+'  </ItemGroup>\n\n'+m[2])
           res(A+'TrackInspectorView.cs',lambda m:m[2]+'        var track = _tracks.FindById(id);\n')
           s=open(A+'Nota.App.csproj').read()
           s=re.sub(r'<AndroidNativeLibrary Include="\$\(NotaAndroidNativeDir\)/arm64-v8a/[^>]*/>','<AndroidNativeLibrary Include="$(NotaAndroidNativeDir)/arm64-v8a/*.so" Abi="arm64-v8a" />',s).replace('<SupportedOSPlatformVersion>26<','<SupportedOSPlatformVersion>28<')
           open(A+'Nota.App.csproj','w').write(s)
+          import xml.dom.minidom as md; md.parse(A+'Nota.App.csproj')
           src=open(N+'src/audio_io/android/Midi_android.cpp').read()
           sigs=re.findall(r'^extern "C" NOTA_API void nota_android_midi_\w+\(.*?\)+ \{',src,re.M|re.S); assert len(sigs)==4
           open(N+'modules/c_abi/src/abi_pluginscanner.cpp','a').write('\n// Android USB MIDI is not wired to the new MIDI driver layer yet: these keep the app loading.\n'+''.join(x+'}\n' for x in sigs))
-          p=A+'ClipPropsView.cs'; s=open(p).read()
-          if 'using static' in s and 'ClipEditorKit' in s: open(p,'w').write(re.sub(r'(?<![.\w])Mono\(',"ClipEditorKit.Mono(",s))
+          import os
+          for d,_,fs in os.walk(A):
+              for f in fs:
+                  if f.endswith('.cs'):
+                      p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
+                      if 'using static' in t and 'ClipEditorKit;' in t and 'static TextBlock Mono(' not in t:
+                          open(p,'w',encoding='utf-8').write(re.sub(r'(?<![.\w])Mono\(','ClipEditorKit.Mono(',t))
           PY
           python3 x.py
           cat > p.py <<'PY'
@@ -112,6 +118,8 @@ jobs:
           python3 p.py
           git rm -rqf $N/pluginhost/android $N/src/audio_io 2>/dev/null || true
           rm -rf $N/pluginhost/android $N/src/audio_io
+          rm -f x.py p.py
+          echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
           echo y | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" >/dev/null
           NDK=$ANDROID_HOME/ndk/28.2.13676358
           dotnet workload install android
