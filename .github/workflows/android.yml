@@ -45,6 +45,9 @@ jobs:
                       p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
                       if 'using static' in t and 'ClipEditorKit;' in t and 'static TextBlock Mono(' not in t:
                           open(p,'w',encoding='utf-8').write(re.sub(r'(?<![.\w])Mono\(','ClipEditorKit.Mono(',t))
+          p='src/managed/Nota.Mcp/NotaMcpServer.Android.cs'; t=open(p).read()
+          t2=re.sub(r'public Task StartAsync\(.*?\)\s*=> throw','public Task StartAsync(int port, Action<IServiceCollection> registerToolServices, IUserToolSource? userTools = null)\n        => throw',t,count=1,flags=re.S)
+          assert t2!=t; open(p,'w').write(t2)
           PY
           python3 x.py
           cat > p.py <<'PY'
