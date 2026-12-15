@@ -1,0 +1,445 @@
+diff --git a/scripts/android/smoke.sh b/scripts/android/smoke.sh
+new file mode 100755
+index 00000000..7328ebcb
+--- /dev/null
++++ b/scripts/android/smoke.sh
+@@ -0,0 +1,26 @@
++#!/bin/bash
++# SPDX-License-Identifier: AGPL-3.0-only
++# Emulator smoke run for the Android build (CI): install (permissions granted up front),
++# launch, let it settle, then keep the app's log and screenshots in ci-logs/.
++set -x
++out=ci-logs
++pkg=app.nota.android
++adb logcat -c
++adb install -r -g Nota-android-x64.apk > $out/5-install.log 2>&1
++adb shell appops set $pkg MANAGE_EXTERNAL_STORAGE allow >> $out/5-install.log 2>&1
++adb shell monkey -p $pkg -c android.intent.category.LAUNCHER 1 >> $out/5-install.log 2>&1
++sleep 20
++adb exec-out screencap -p > $out/shot-1.png
++adb shell input keyevent KEYCODE_BACK   # closes the What's new window
++sleep 12
++adb exec-out screencap -p > $out/shot-2.png
++adb shell input tap 300 300
++sleep 4
++adb exec-out screencap -p > $out/shot-3.png
++pid=$(adb shell pidof $pkg | tr -d '\r')
++echo "pid=$pid" > $out/5-pid.txt
++adb logcat -d > $out/6-logcat-all.log 2>&1
++if [ -n "$pid" ]; then grep -E "\( *$pid\)| $pid +[0-9]+ " $out/6-logcat-all.log | tail -n 3000 > $out/6-logcat.log; fi
++grep -E -A12 "ANR in|AndroidRuntime|FATAL|DEBUG  |MonoDroid|mono-rt|DOTNET" $out/6-logcat-all.log | tail -n 800 > $out/7-crash.log
++rm -f $out/6-logcat-all.log
++exit 0
+diff --git a/src/managed/Nota.App/Android/AndroidApp.cs b/src/managed/Nota.App/Android/AndroidApp.cs
+new file mode 100644
+index 00000000..1e65afa7
+--- /dev/null
++++ b/src/managed/Nota.App/Android/AndroidApp.cs
+@@ -0,0 +1,149 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 Egor Khindikaynen (Nota). See LICENSES/ for license terms.
++//
++// Android entry points (Avalonia 12): the Application class builds the Avalonia app the way
++// Program.BuildAvaloniaApp does on the desktop; the activity hosts its single view.
++
++#if ANDROID
++using System;
++using global::Android.Content.PM;
++using global::Android.Runtime;
++using Avalonia;
++using Avalonia.Android;
++
++namespace Nota.App.Droid;
++
++[global::Android.App.Application(Label = "Nota", Icon = "@drawable/icon")]
++public sealed class AndroidApp : AvaloniaAndroidApplication<App>
++{
++    private AndroidApp(IntPtr javaReference, JniHandleOwnership transfer) : base(javaReference, transfer) { }
++
++    protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
++        => base.CustomizeAppBuilder(builder)
++            .WithNotaFonts()
++            .LogToTrace()
++            .WithImeLogNoiseFiltered();
++
++    public override void OnCreate()
++    {
++        // The engine and the app keep their settings in the app's private files folder.
++        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NOTA_DATA_DIR")) && FilesDir?.AbsolutePath is { } files)
++            Environment.SetEnvironmentVariable("NOTA_DATA_DIR", System.IO.Path.Combine(files, "nota"));
++        AndroidAccess.UpdateUserHome(this);
++        base.OnCreate();
++    }
++}
++
++[global::Android.App.Activity(
++    Label = "Nota",
++    Theme = "@style/NotaTheme",
++    Icon = "@drawable/icon",
++    MainLauncher = true,
++    Exported = true,
++    LaunchMode = LaunchMode.SingleTask,
++    ScreenOrientation = ScreenOrientation.SensorLandscape,
++    WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize,
++    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode
++                           | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.Density
++                           | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden | ConfigChanges.Navigation)]
++public sealed class MainActivity : AvaloniaMainActivity
++{
++    protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
++    {
++        base.OnCreate(savedInstanceState);
++        AndroidAccess.AskOnce(this);
++        AndroidMidi.Start(this);
++        GoFullscreen();
++    }
++
++    public override void OnWindowFocusChanged(bool hasFocus)
++    {
++        base.OnWindowFocusChanged(hasFocus);
++        if (hasFocus) GoFullscreen();   // a dialog or the shade brought the bars back
++    }
++
++    // Fullscreen (immersive): no status bar or navigation bar; swiping in from an edge shows
++    // them for a moment.
++    private void GoFullscreen()
++    {
++        if (Window is not { } window) return;
++        if (OperatingSystem.IsAndroidVersionAtLeast(30) && window.InsetsController is { } c)
++        {
++            c.Hide(global::Android.Views.WindowInsets.Type.SystemBars());
++            c.SystemBarsBehavior = (int)global::Android.Views.WindowInsetsControllerBehavior.ShowTransientBarsBySwipe;
++        }
++        else if (window.DecorView is { } decor)
++        {
++#pragma warning disable CA1422, CS0618
++            decor.SystemUiVisibility = (global::Android.Views.StatusBarVisibility)(global::Android.Views.SystemUiFlags.Fullscreen | global::Android.Views.SystemUiFlags.HideNavigation
++                | global::Android.Views.SystemUiFlags.ImmersiveSticky | global::Android.Views.SystemUiFlags.LayoutStable
++                | global::Android.Views.SystemUiFlags.LayoutHideNavigation | global::Android.Views.SystemUiFlags.LayoutFullscreen);
++#pragma warning restore CA1422, CS0618
++        }
++    }
++
++    protected override void OnResume()
++    {
++        base.OnResume();
++        AndroidAccess.UpdateUserHome(this);   // "All files access" may have just been granted
++    }
++
++}
++
++/// <summary>Storage and microphone access. Nota works on files by path like on the desktop,
++/// which on Android 11+ takes "All files access"; without it everything stays in the app's
++/// own folder on shared storage (Android/data/app.nota.android/files).</summary>
++internal static class AndroidAccess
++{
++    public static bool HasAllFiles(global::Android.Content.Context ctx)
++        => OperatingSystem.IsAndroidVersionAtLeast(30)
++            ? global::Android.OS.Environment.IsExternalStorageManager
++            : ctx.CheckSelfPermission(global::Android.Manifest.Permission.WriteExternalStorage) == Permission.Granted;
++
++    public static void UpdateUserHome(global::Android.Content.Context ctx)
++    {
++        string? home = HasAllFiles(ctx)
++            ? global::Android.OS.Environment.ExternalStorageDirectory?.AbsolutePath
++            : ctx.GetExternalFilesDir(null)?.AbsolutePath;
++        home ??= ctx.FilesDir?.AbsolutePath;
++        if (home is not null) Environment.SetEnvironmentVariable("NOTA_USER_HOME", home);
++    }
++
++    public static void AskOnce(global::Android.App.Activity activity)
++    {
++        var wanted = new System.Collections.Generic.List<string>();
++        if (activity.CheckSelfPermission(global::Android.Manifest.Permission.RecordAudio) != Permission.Granted)
++            wanted.Add(global::Android.Manifest.Permission.RecordAudio);
++        if (!OperatingSystem.IsAndroidVersionAtLeast(30) && !HasAllFiles(activity))
++        {
++            wanted.Add(global::Android.Manifest.Permission.ReadExternalStorage);
++            wanted.Add(global::Android.Manifest.Permission.WriteExternalStorage);
++        }
++        if (wanted.Count > 0) activity.RequestPermissions(wanted.ToArray(), 1);
++
++        if (!OperatingSystem.IsAndroidVersionAtLeast(30) || HasAllFiles(activity)) return;
++        var prefs = activity.GetSharedPreferences("nota", global::Android.Content.FileCreationMode.Private);
++        if (prefs is null || prefs.GetBoolean("asked_all_files", false)) return;
++        prefs.Edit()?.PutBoolean("asked_all_files", true)?.Apply();
++        new global::Android.App.AlertDialog.Builder(activity)
++            .SetTitle("Allow access to your files")!
++            .SetMessage("Nota opens and saves projects, samples and exports as files, like on a computer. "
++                        + "Allow \"All files access\" so it can use your Music, Documents and Download folders. "
++                        + "Without it, Nota keeps everything in its own folder.")!
++            .SetPositiveButton("Allow", (_, _) =>
++            {
++                var intent = new global::Android.Content.Intent(
++                    global::Android.Provider.Settings.ActionManageAppAllFilesAccessPermission,
++                    global::Android.Net.Uri.Parse("package:" + activity.PackageName));
++                try { activity.StartActivity(intent); }
++                catch
++                {
++                    activity.StartActivity(new global::Android.Content.Intent(
++                        global::Android.Provider.Settings.ActionManageAllFilesAccessPermission));
++                }
++            })!
++            .SetNegativeButton("Not now", (_, _) => { })!
++            .Show();
++    }
++}
++#endif
+diff --git a/src/managed/Nota.App/Android/AndroidManifest.xml b/src/managed/Nota.App/Android/AndroidManifest.xml
+new file mode 100644
+index 00000000..4d3df419
+--- /dev/null
++++ b/src/managed/Nota.App/Android/AndroidManifest.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:installLocation="auto">
++  <uses-permission android:name="android.permission.INTERNET" />
++  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
++  <uses-permission android:name="android.permission.RECORD_AUDIO" />
++  <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
++  <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
++  <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
++  <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
++  <uses-feature android:name="android.software.midi" android:required="false" />
++  <uses-feature android:name="android.hardware.microphone" android:required="false" />
++  <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
++  <application android:allowBackup="true" android:supportsRtl="true" android:hardwareAccelerated="true"
++               android:largeHeap="true" android:extractNativeLibs="true" android:requestLegacyExternalStorage="true" />
++</manifest>
+diff --git a/src/managed/Nota.App/Android/AndroidMidi.cs b/src/managed/Nota.App/Android/AndroidMidi.cs
+new file mode 100644
+index 00000000..d649d505
+--- /dev/null
++++ b/src/managed/Nota.App/Android/AndroidMidi.cs
+@@ -0,0 +1,168 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 Egor Khindikaynen (Nota). See LICENSES/ for license terms.
++//
++// USB (and other) MIDI devices on Android, through android.media.midi. Every device the
++// system reports is opened; its output ports (what a keyboard plays) are connected to the
++// engine (nota_android_midi_receive) and its first input port takes what Nota sends back
++// (control-surface feedback). The engine then lists the device in Settings → MIDI like a
++// desktop MIDI port (src/audio_io/android/Midi_android.cpp): switching it off, MPE, MIDI
++// learn and controller profiles work as on the desktop.
++
++#if ANDROID
++using System;
++using System.Collections.Generic;
++using System.Runtime.InteropServices;
++using Android.Content;
++using Android.Media.Midi;
++using Android.OS;
++
++namespace Nota.App;
++
++internal static class AndroidMidi
++{
++    private const string Lib = "nota_engine";
++
++    [DllImport(Lib)] private static extern void nota_android_midi_device_added(
++        [MarshalAs(UnmanagedType.LPUTF8Str)] string uid, [MarshalAs(UnmanagedType.LPUTF8Str)] string name, int hasInput, int hasOutput);
++    [DllImport(Lib)] private static extern void nota_android_midi_device_removed([MarshalAs(UnmanagedType.LPUTF8Str)] string uid);
++    [DllImport(Lib)] private static extern void nota_android_midi_receive([MarshalAs(UnmanagedType.LPUTF8Str)] string uid, IntPtr data, int len);
++    [DllImport(Lib)] private static extern void nota_android_midi_set_sender(IntPtr send);
++
++    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
++    private delegate int SendFn(IntPtr uid, IntPtr data, int len);
++
++    private sealed class Open
++    {
++        public required string Uid;
++        public required MidiDevice Device;
++        public readonly List<MidiOutputPort> Outs = new();
++        public MidiInputPort? In;
++    }
++
++    private static readonly object Gate = new();
++    private static readonly Dictionary<int, Open> ById = new();
++    private static readonly Dictionary<string, Open> ByUid = new();
++    private static MidiManager? _manager;
++    private static Handler? _handler;
++    private static SendFn? _send;   // kept alive: native holds its pointer
++
++    public static void Start(Context ctx)
++    {
++        if (_manager is not null) return;
++        try
++        {
++            if (ctx.GetSystemService(Context.MidiService) is not MidiManager mm) return;
++            _manager = mm;
++            var thread = new HandlerThread("NotaMidi", -19)   /* THREAD_PRIORITY_URGENT_AUDIO */;
++            thread.Start();
++            _handler = new Handler(thread.Looper!);
++            _send = Send;
++            nota_android_midi_set_sender(Marshal.GetFunctionPointerForDelegate(_send));
++            mm.RegisterDeviceCallback(new Callback(), _handler);
++#pragma warning disable CA1422 // GetDevices: still the way to list every transport
++            foreach (var info in mm.GetDevices() ?? Array.Empty<MidiDeviceInfo>()) Add(info);
++#pragma warning restore CA1422
++        }
++        catch (Exception e)
++        {
++            Console.WriteLine("Nota MIDI: " + e);
++        }
++    }
++
++    private sealed class Callback : MidiManager.DeviceCallback
++    {
++        public override void OnDeviceAdded(MidiDeviceInfo? device) { if (device is not null) Add(device); }
++        public override void OnDeviceRemoved(MidiDeviceInfo? device) { if (device is not null) Remove(device.Id); }
++    }
++
++    private static string NameOf(MidiDeviceInfo info)
++    {
++        var p = info.Properties;
++        string? name = p?.GetString(MidiDeviceInfo.PropertyName);
++        if (string.IsNullOrWhiteSpace(name))
++        {
++            string manufacturer = p?.GetString(MidiDeviceInfo.PropertyManufacturer) ?? "";
++            string product = p?.GetString(MidiDeviceInfo.PropertyProduct) ?? "";
++            name = $"{manufacturer} {product}".Trim();
++        }
++        return string.IsNullOrWhiteSpace(name) ? $"MIDI device {info.Id}" : name;
++    }
++
++    private static void Add(MidiDeviceInfo info)
++    {
++        if (_manager is null) return;
++        lock (Gate) if (ById.ContainsKey(info.Id)) return;
++        // A device's own name is its uid, as on Windows / Linux: Settings → MIDI keeps its
++        // on/off choice across reconnects. Two of the same model get #2, #3 ….
++        string name = NameOf(info);
++        _manager.OpenDevice(info, new Opened(info, name), _handler);
++    }
++
++    private sealed class Opened(MidiDeviceInfo info, string name) : Java.Lang.Object, MidiManager.IOnDeviceOpenedListener
++    {
++        public void OnDeviceOpened(MidiDevice? device)
++        {
++            if (device is null) return;
++            string uid = name;
++            lock (Gate)
++            {
++                for (int n = 2; ByUid.ContainsKey(uid); n++) uid = $"{name} #{n}";
++                var open = new Open { Uid = uid, Device = device };
++                // A device's *output* ports carry what it plays; its *input* ports take bytes.
++                for (int i = 0; i < info.OutputPortCount; i++)
++                {
++                    var port = device.OpenOutputPort(i);
++                    if (port is null) continue;
++                    port.Connect(new Receiver(uid));
++                    open.Outs.Add(port);
++                }
++                if (info.InputPortCount > 0) open.In = device.OpenInputPort(0);
++                ById[info.Id] = open;
++                ByUid[uid] = open;
++            }
++            nota_android_midi_device_added(uid, uid, info.OutputPortCount > 0 ? 1 : 0, info.InputPortCount > 0 ? 1 : 0);
++        }
++    }
++
++    private static void Remove(int id)
++    {
++        Open? open;
++        lock (Gate)
++        {
++            if (!ById.Remove(id, out open)) return;
++            ByUid.Remove(open.Uid);
++        }
++        nota_android_midi_device_removed(open.Uid);
++        try
++        {
++            foreach (var p in open.Outs) p.Close();
++            open.In?.Close();
++            open.Device.Close();
++        }
++        catch { /* already gone */ }
++    }
++
++    private sealed class Receiver(string uid) : MidiReceiver
++    {
++        public override void OnSend(byte[]? msg, int offset, int count, long timestamp)
++        {
++            if (msg is null || count <= 0) return;
++            var h = GCHandle.Alloc(msg, GCHandleType.Pinned);
++            try { nota_android_midi_receive(uid, h.AddrOfPinnedObject() + offset, count); }
++            finally { h.Free(); }
++        }
++    }
++
++    private static int Send(IntPtr uidPtr, IntPtr data, int len)
++    {
++        string? uid = Marshal.PtrToStringUTF8(uidPtr);
++        MidiInputPort? port;
++        lock (Gate) port = uid is not null && ByUid.TryGetValue(uid, out var o) ? o.In : null;
++        if (port is null || len <= 0) return 0;
++        var bytes = new byte[len];
++        Marshal.Copy(data, bytes, 0, len);
++        try { port.Send(bytes, 0, len); return 1; }
++        catch { return 0; }
++    }
++}
++#endif
+diff --git a/src/managed/Nota.App/Android/AndroidRootView.cs b/src/managed/Nota.App/Android/AndroidRootView.cs
+new file mode 100644
+index 00000000..9d4ed8c9
+--- /dev/null
++++ b/src/managed/Nota.App/Android/AndroidRootView.cs
+@@ -0,0 +1,76 @@
++// SPDX-License-Identifier: AGPL-3.0-only
++// Copyright (c) 2026 Egor Khindikaynen (Nota). See LICENSES/ for license terms.
++//
++// The Android view's root: keeps Nota clear of the status bar, the navigation bar and the
++// camera cutout (safe area), and fits the desktop layout to the screen. Nota is laid out for
++// a desktop window of at least ~1280 × 720; a phone in landscape is ~850 dp wide, so the
++// whole interface is scaled down until that desktop width fits — the same screens as on the
++// PC, smaller. A tablet (≥ 1280 dp) keeps 100 %. Preferences → Interface scale still applies
++// on top, as on the desktop.
++
++#if ANDROID
++using System;
++using Avalonia;
++using Avalonia.Controls;
++using Avalonia.Media;
++
++namespace Nota.App;
++
++internal sealed class AndroidRootView : Border
++{
++    private const double DesktopWidth = 1100, DesktopHeight = 600;
++    private const double MinFit = 0.5;
++
++    private readonly LayoutTransformControl _fit;
++
++    public AndroidRootView(WindowHost host)
++    {
++        _fit = new LayoutTransformControl { Child = host };
++        Child = _fit;
++        this.Bind(BackgroundProperty, this.GetResourceObservable("Brush.BgApp"));
++        SizeChanged += (_, _) => Refit();
++    }
++
++    /// <summary>The scale the desktop layout is drawn at on this screen (1 on a tablet).</summary>
++    public static double Fit { get; private set; } = 1;
++
++    private Thickness _safePx;
++
++    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
++    {
++        base.OnAttachedToVisualTree(e);
++        var top = TopLevel.GetTopLevel(this);
++        if (top is null) return;
++        top.ScalingChanged += (_, _) => Refit();
++        // Back closes the topmost floating window first, as a desktop's Esc / close would.
++        top.BackRequested += (_, args) => { if (WindowHost.Current?.HandleBack() == true) args.Handled = true; };
++        if (top.InsetsManager is { } insets)
++        {
++            insets.DisplayEdgeToEdgePreference = true;
++            insets.IsSystemBarVisible = false;   // fullscreen: a swipe from the edge shows the bars for a moment
++            insets.SafeAreaChanged += (_, _) => { _safePx = insets.SafeAreaPadding; Refit(); };
++            _safePx = insets.SafeAreaPadding;
++        }
++        Refit();
++    }
++
++    priv
