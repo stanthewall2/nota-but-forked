@@ -1,0 +1,149 @@
+name: Android APK
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/android.yml']
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.7' }
+      - name: Build
+        shell: bash
+        run: |
+          exec > >(tee build.log) 2>&1
+          cat > patch.py <<'PY'
+          import re
+          R='src/native/nota.engine/'
+          def sub(f,old,new):
+              s=open(R+f).read(); assert old in s,(f,old); open(R+f,'w').write(s.replace(old,new,1))
+          sub('cmake/dependencies.cmake','CPMAddPackage(\n    NAME JUCE','if(NOT NOTA_NO_JUCE)\nCPMAddPackage(\n    NAME JUCE')
+          s=open(R+'cmake/dependencies.cmake').read(); i=s.index('NAME JUCE'); j=s.index('\n)\n',i)+3
+          open(R+'cmake/dependencies.cmake','w').write(s[:j]+'endif()\n'+s[j:])
+          sub('modules/pluginhost/CMakeLists.txt','set(NOTA_HOST_JUCE_DEFS','''if(NOTA_NO_JUCE)
+            nota_add_shared_module(nota_pluginhost ALIAS pluginhost OUTPUT_NAME nota_pluginhost EXPORT_MACRO NOTA_PLUGINHOST
+              PUBLIC_HEADERS ${NOTA_PLUGINHOST_PUBLIC_HEADERS}
+              SOURCES src/PluginHostBackendRegistry.cpp src/PluginHostModule.cpp src/NoPlugins.cpp)
+            target_link_libraries(nota_pluginhost PUBLIC nota::dsp nota::math PRIVATE nota::core)
+            return()
+          endif()
+          set(NOTA_HOST_JUCE_DEFS''')
+          sub('modules/engine/CMakeLists.txt','PRIVATE pthread dl m)','PRIVATE dl m)')
+          open(R+'modules/pluginhost/src/NoPlugins.cpp','w').write('''#include "nota/pluginhost/PluginHostModule.h"
+          #include "nota/dsp/Device.h"
+          #include "nota/dsp/Instrument.h"
+          namespace nota::pluginhost {
+          namespace detail {
+          void registerJuceHostBackends(PluginHostBackendRegistry&) {}
+          void registerVst2HostBackend(PluginHostBackendRegistry&) {}
+          }
+          using I=std::shared_ptr<dsp::Instrument>; using D=std::shared_ptr<dsp::Device>; using P=PluginHostImpl;
+          P::PluginHostImpl(std::shared_ptr<dsp::IPluginCatalog> c, PluginHostBackendRegistry* r)
+            : catalog_(std::move(c)), registry_(r ? r : &PluginHostBackendRegistry::instance()) {}
+          P::~PluginHostImpl() = default;
+          void P::setCatalog(std::shared_ptr<dsp::IPluginCatalog> c) { std::lock_guard l(catalogMutex_); catalog_=std::move(c); }
+          std::shared_ptr<dsp::IPluginCatalog> P::catalog() const { std::lock_guard l(catalogMutex_); return catalog_; }
+          PluginHostBackendRegistry& P::backendRegistry() const noexcept { return *registry_; }
+          I P::createInstrument(int32_t,double,int32_t) { return {}; }
+          D P::createEffect(int32_t,double,int32_t) { return {}; }
+          I P::createInstrumentById(const std::string&,double,int32_t) { return {}; }
+          D P::createEffectById(const std::string&,double,int32_t) { return {}; }
+          dsp::PluginLoadsServiced P::servicePluginLoads() { return {}; }
+          int32_t P::pendingPluginLoads() const { return 0; }
+          void P::setPluginAutoloadScope(bool) {}
+          std::string P::takeFrozenPluginNotice() { return {}; }
+          void P::setAudioWorkgroup(void*) {}
+          void P::pumpMessageThreadIfNeeded() {}
+          bool P::openTestWindow() { return false; }
+          int32_t P::pumpMessages() { return 0; }
+          }
+          ''')
+          c='modules/pluginscanner/CMakeLists.txt'
+          sub(c,'    src/backends/juce/JucePluginFormatBackend.cpp\n)','    src/NoJuce.cpp\n)')
+          sub(c,'        juce::juce_audio_processors\n        juce::juce_recommended_config_flags\n','')
+          open(R+'modules/pluginscanner/src/NoJuce.cpp','w').write('#include "nota/pluginscanner/PluginFormatRegistry.h"\nnamespace nota::pluginscanner::detail { void registerJuceFormatBackends(PluginFormatRegistry&) {} }\n')
+          c='modules/io/CMakeLists.txt'
+          s=open(R+c).read().replace('__LINUX_ALSA__','__RTMIDI_DUMMY__').replace('asound pthread dl m','dl m log'); open(R+c,'w').write(s)
+          sub('modules/io/src/audio/drivers/nota_miniaudio.h','#elif defined(__linux__)\n#define MA_ENABLE_PULSEAUDIO','#elif defined(__ANDROID__)\n#define MA_ENABLE_AAUDIO\n#define MA_ENABLE_OPENSL\n#elif defined(__linux__)\n#define MA_ENABLE_PULSEAUDIO')
+          PY
+          python3 patch.py
+          echo y | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" >/dev/null
+          N=$ANDROID_HOME/ndk/28.2.13676358; L=$N/toolchains/llvm/prebuilt/linux-x86_64
+          cmake -S src/native/nota.engine -B b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$N/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DNOTA_NO_JUCE=ON -DNOTA_BUILD_TESTS=OFF -DNOTA_ENABLE_LTO=OFF -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--undefined-version
+          ninja -C b nota_engine
+          M=app/app/src/main; S=$M/jniLibs/arm64-v8a; mkdir -p $S $M/java/org/nota/android
+          find b -name '*.so' -exec cp {} $S \;
+          cp $L/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so $S
+          cat > jni.cpp <<'EOF'
+          #include <jni.h>
+          #include "nota/nota_engine.h"
+          static NotaEngine* e; static int32_t t;
+          #define J(r,n) extern "C" JNIEXPORT r JNICALL Java_org_nota_android_MainActivity_##n
+          J(jint,start)(JNIEnv*,jclass){ if(!e){ e=nota_engine_create(); if(!e) return -999; t=nota_engine_add_instrument_track(e);} return (jint)nota_engine_start(e); }
+          J(void,stop)(JNIEnv*,jclass){ if(e) nota_engine_stop(e); }
+          J(void,note)(JNIEnv*,jclass,jint p,jboolean on){ if(!e) return; if(on) nota_track_note_on(e,t,p,0.9f); else nota_track_note_off(e,t,p); }
+          EOF
+          $L/bin/aarch64-linux-android28-clang++ -std=c++20 -shared -fPIC -Isrc/native/nota.engine/modules/c_abi/include jni.cpp -L$S -lnota_engine -o $S/libnota_jni.so
+          cat > app/settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+          cat > app/app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android { namespace 'org.nota.android'; compileSdk 34
+            defaultConfig { applicationId 'org.nota.android'; minSdk 28; targetSdk 34; versionCode 1; versionName '0.1' } }
+          EOF
+          cat > $M/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+           <application android:label="Nota pads" android:theme="@android:style/Theme.Material.NoActionBar">
+            <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="sensorLandscape">
+             <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+            </activity>
+           </application>
+          </manifest>
+          EOF
+          cat > $M/java/org/nota/android/MainActivity.java <<'EOF'
+          package org.nota.android;
+          import android.app.Activity; import android.os.Bundle; import android.view.MotionEvent; import android.widget.*;
+          public class MainActivity extends Activity {
+            static { System.loadLibrary("nota_jni"); }
+            static native int start(); static native void stop(); static native void note(int p, boolean on);
+            TextView status;
+            @Override public void onCreate(Bundle b) {
+              super.onCreate(b);
+              try { android.system.Os.setenv("HOME", getFilesDir().getPath(), true); android.system.Os.setenv("TMPDIR", getCacheDir().getPath(), true); } catch (Exception ex) {}
+              LinearLayout root = new LinearLayout(this); root.setOrientation(1); root.setFitsSystemWindows(true);
+              status = new TextView(this); root.addView(status);
+              String[] names = {"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+              for (int row = 2; row >= 0; row--) {
+                LinearLayout line = new LinearLayout(this);
+                for (int i = 0; i < 8; i++) {
+                  final int p = 48 + row * 8 + i;
+                  Button k = new Button(this); k.setText(names[p % 12] + (p / 12 - 1));
+                  k.setOnTouchListener((v, ev) -> {
+                    int a = ev.getActionMasked();
+                    if (a == MotionEvent.ACTION_DOWN) { note(p, true); v.setPressed(true); }
+                    else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) { note(p, false); v.setPressed(false); }
+                    return true; });
+                  line.addView(k, new LinearLayout.LayoutParams(0, -1, 1));
+                }
+                root.addView(line, new LinearLayout.LayoutParams(-1, 0, 1));
+              }
+              setContentView(root);
+            }
+            @Override protected void onResume() { super.onResume(); status.setText("Audio engine status: " + start()); }
+            @Override protected void onPause() { for (int p = 48; p < 72; p++) note(p, false); stop(); super.onPause(); }
+          }
+          EOF
+          gradle -p app assembleDebug
+      - if: failure()
+        name: Summarize errors
+        run: |
+          grep -m9 -A2 -E 'error:|CMake Error|undefined|went wrong' build.log | while read -r l; do echo "::error::$l"; done
+      - uses: actions/upload-artifact@v4
+        with: { name: nota-android, path: app/app/build/outputs/apk/debug/*.apk }
