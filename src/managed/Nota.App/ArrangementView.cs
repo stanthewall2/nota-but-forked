@@ -352,6 +352,7 @@ public sealed partial class ArrangementView : UserControl
 
     public ArrangementView()
     {
+        _playheadViewport = new PlayheadViewport(this);
         EditorGrids.Shared.Changed += k => { if (k == EditorKind.Arrangement) Redraw(); };
         _fold.Changed += OnFoldChanged;   // the default fold; MainWindow swaps in the shared one (specs/070)
         _ruler = new RulerControl(this) { Height = RulerH };
@@ -588,7 +589,11 @@ public sealed partial class ArrangementView : UserControl
 
     internal void AttachEngine(Engine? engine)
     {
-        if (_mappingHandle != 0 && !ReferenceEquals(_engine, engine)) _footerLanes.CancelGesture();
+        if (!ReferenceEquals(_engine, engine))
+        {
+            if (_mappingHandle != 0) _footerLanes.CancelGesture();
+            _playheadViewport.ResetExtension();
+        }
         if (_engine is not null) _engine.Automation.WriteStarted -= OnAutomationWriteStarted;
         _engine = engine;
         if (_engine is not null) _engine.Automation.WriteStarted += OnAutomationWriteStarted;
@@ -709,6 +714,7 @@ public sealed partial class ArrangementView : UserControl
         set { _followPlayhead = value; SetFollowSuspended(false); }
     }
     private bool _followPlayhead;
+    private readonly PlayheadViewport _playheadViewport;
 
     /// <summary>Follow is on but paused because the user scrolled the lanes away during
     /// playback (#105): the view stays where they took it until Show playhead, the Follow
@@ -738,20 +744,7 @@ public sealed partial class ArrangementView : UserControl
     /// zoom, the tracks' vertical position or the selection. Does nothing when it is already
     /// comfortably on screen; otherwise it lands a quarter of the way in, with what comes
     /// next in view. Also resumes a suspended Follow. False when there was nothing to do.</summary>
-    public bool RevealPlayhead()
-    {
-        SetFollowSuspended(false);
-        double laneWidth = _lanes.Bounds.Width;
-        if (laneWidth <= 0 || _pixelsPerBeat <= 0) return false;
-        double playheadX = BeatToX(_displayPlayheadBeats), margin = laneWidth * 0.05;
-        if (playheadX >= margin && playheadX <= laneWidth - margin) return false;
-        double target = Math.Clamp(ScrollBeatForX(_displayPlayheadBeats, laneWidth * 0.25), 0, Math.Max(0, _hScroll.Maximum));
-        if (Math.Abs(target - _scrollBeats) < 1e-6) return false;
-        _scrollBeats = target;
-        _hScroll.Value = target;
-        Redraw();
-        return true;
-    }
+    public bool RevealPlayhead() => _playheadViewport.Reveal();
 
     /// <summary>Where the playhead sits relative to the lanes: −1 left of the view, +1 right
     /// of it, 0 on screen (the ruler draws an arrow at that edge, #105).</summary>
@@ -765,7 +758,7 @@ public sealed partial class ArrangementView : UserControl
     /// grid jumps to the cursor immediately, without waiting for the next playback tick).</summary>
     public void RecenterOnPlayhead()
     {
-        CenterOnPlayhead();
+        _playheadViewport.Center();
         _ruler.InvalidateVisual();
         _sectionsLane.InvalidateVisual();
         _lanes.InvalidateVisual();
@@ -774,22 +767,13 @@ public sealed partial class ArrangementView : UserControl
         _overview.InvalidateVisual();
     }
 
-    // Recentre the horizontal scroll on the playhead (called each tick while following +
-    // playing). Clamped to the scroll range, so near the start/end the playhead just sits
-    // where it lands instead of the view over-scrolling.
-    // Returns true when the scroll actually moved, so the caller can repaint the lane
-    // surface (a programmatic _hScroll.Value change does NOT raise the Scroll event that
-    // otherwise redraws the lanes).
-    private bool CenterOnPlayhead()
+    /// <summary>Clear any temporary follow-playhead extension when loading or starting a project.</summary>
+    public void ResetFollowRange()
     {
-        double laneWidth = _lanes.Bounds.Width;
-        if (laneWidth <= 0 || _pixelsPerBeat <= 0) return false;
-        double target = Math.Clamp(ScrollBeatForX(_displayPlayheadBeats, laneWidth / 2.0), 0, Math.Max(0, _hScroll.Maximum));
-        if (Math.Abs(target - _scrollBeats) < 1e-6) return false;
-        _scrollBeats = target;
-        _hScroll.Value = target;   // the InvalidateVisual calls below repaint with the new scroll
-        PositionMeterMarkers();
-        return true;
+        _playheadViewport.ResetExtension();
+        _scrollBeats = 0;
+        _displayPlayheadBeats = 0;
+        _playheadBeats = 0;
     }
 
     public void SetPlayhead(double beats, bool preserveDisplay = false)
@@ -826,7 +810,7 @@ public sealed partial class ArrangementView : UserControl
         if (playing && !_wasPlaying) SetFollowSuspended(false);
         _wasPlaying = playing;
         // Follow must repaint the content as well as the moving overlay.
-        bool scrolled = _followPlayhead && !FollowSuspended && playing && !_lanes.IsGesturing && !_footerLanes.IsGesturing && _cancelMeterDrag is null && CenterOnPlayhead();
+        bool scrolled = _followPlayhead && !FollowSuspended && playing && !_lanes.IsGesturing && !_footerLanes.IsGesturing && _cancelMeterDrag is null && _playheadViewport.Center();
         if (scrolled) _lanes.InvalidateVisual();
         // Stopped with nothing moving: the playhead chrome is already right — repainting it
         // every tick kept the whole window redrawing ~30×/s while idle (#55).
@@ -1313,7 +1297,7 @@ public sealed partial class ArrangementView : UserControl
         ApplyHierarchy();   // reorder _tracks into group DFS order (depth + collapse-filtered)
         PruneTrackHeights();    // heights of deleted tracks go with them
         RebuildRowGeometry();   // row tops depend on which rows are groups → after the reorder
-        RecomputeTotalBeats();
+        _playheadViewport.RecomputeTotalBeats();
         LoadMasterAuto();   // master-volume automation for the footer row (M9 follow-up)
         RebuildFooterGeometry();   // footer rows follow the returns just rebuilt
         if (rebuildHeaders)
@@ -1342,15 +1326,6 @@ public sealed partial class ArrangementView : UserControl
             c.RunStart = c.StartBeat > runEnd + 1e-6;
             runEnd = Math.Max(runEnd, c.StartBeat + c.LengthBeats);
         }
-    }
-
-    private void RecomputeTotalBeats()
-    {
-        double end = 0;
-        foreach (var t in _tracks)
-            foreach (var c in t.Clips)
-                end = Math.Max(end, c.StartBeat + c.LengthBeats);
-        _totalBeats = Math.Max(64, Math.Ceiling(end / _beatsPerBar) * _beatsPerBar + 16);
     }
 
     // Keep the horizontal scrollbar's range in sync with the visible width.

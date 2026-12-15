@@ -59,6 +59,7 @@ class NOTA_ENGINE_CORE_API Engine::Diagnostics {
     bool setRenderThreads(int32_t count);
     int32_t renderThreads() const;
     double renderThreadsCpuSeconds() const;
+    int32_t readAudioThreadCpuSeconds(double* seconds, int32_t capacity) const;
 
     void setStreamThresholdBytes(int64_t bytes);
     int64_t streamThresholdBytes() const;
@@ -72,6 +73,7 @@ class NOTA_ENGINE_CORE_API Engine::Diagnostics {
     engine::HybridMode hybridBufferingMode() const;
     engine::HybridStats hybridStats() const;
 
+    void setOfflineRender(bool offline, double sampleRate = 0.0);
     void renderOffline(float* out, int32_t frames);
     void renderOffline(float* out, int32_t frames, double sampleRate);
 

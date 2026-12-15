@@ -24,6 +24,17 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 
 ### Added
 
+- Open the DSP meter to inspect buffer load, dropouts and RAM usage. The Advanced
+  tab shows logical CPUs by core and separates the audio callback from render workers (#1273).
+- Preview a metronome pattern at project tempo while stopped. Edit up to 32 numbered
+  clicks and save a pattern with its sounds beside the preset picker (#1273).
+- Choose Overdub or Replace from the arrow beside Record. The docked MIDI editor
+  now fits its tools and window controls into one row, with more commands under More (#1273).
+- Arturia MiniLab 3 profiles map eight knobs and four faders in the DAW program,
+  use the large encoder for navigation and handle transport on the separate
+  Mackie Control port. Pads 4–7 show loop, stop, play and record status even
+  when you control Nota from the computer. The OLED shows track and device names,
+  then parameter values as you move the controls (#1211).
 - Generate note pitch with local LILT models in the Notes inspector. Retake vibrato, attack,
   release or drift independently and draw on notes with Bend active. Route pitch to MPE
   members or a solo instrument's pitch wheel or mapped CC on a chosen channel (#1240, #1245).
@@ -91,6 +102,23 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
   Assistant can draft a patch (`draft_tool_patch`) for you to allow.
 
 ### Fixed
+- **Offline processing mode for hosted plug-ins** (#1156). Master export, stem export, track
+  freeze, and range bounce now switch hosted VST3 (`kOffline`), AudioUnit
+  (`kAudioUnitProperty_OfflineRender`), and VST2 (`kVstProcessLevelOffline`) plug-ins into
+  offline processing mode (including inside racks) and restore realtime mode afterwards, so
+  disk-streaming sample libraries wait for sample reads instead of dropping notes.
+- **Nota Utility true-peak ceiling** (#1091). Replaced the 4-point Catmull-Rom estimator with
+  the shared 4× SIMD FIR true-peak meter (`dsp::TruePeakMeter`) for both `S_TruePeak`
+  metering and `TP Limit` detection, adding a 16-sample lookahead (reported to PDC only while
+  `TP Limit` is enabled, non-automatable) so short inter-sample bursts stay within the
+  configured ceiling.
+- **Arrangement clip repeat persistence** (#1212). Resizing a repeated MIDI or audio clip
+  back to or below its single-period length now clears its default arrangement loop (in one
+  undo step), so subsequent upper-edge drags resize normally instead of repeating again,
+  while preserving wider saved loops on grow and split audio fade timing.
+- **Follow Playhead beyond the arrangement end** (#641). `Follow Playhead` and `Show Playhead`
+  now extend the Arrangement scroll range as playback or recording advances past the last clip,
+  preserving the reached viewport across refreshes until returning to the existing range.
 - **Time signature markers with Follow Playhead** (#1213). Time signature markers and the
   meter track grid now scroll with the Arrangement during `Follow Playhead` playback,
   recentering, and scrollbar clamping, while pausing Follow during marker drags so dragged
@@ -446,6 +474,9 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 
 ### Fixed
 
+- Show Similar Sounds now keeps the latest search results and status when an earlier
+  search finishes late. Clearing the chip, refreshing the library or revealing a file
+  also prevents an old search from replacing the list (#1247).
 - **Window and dialog titles sit in the middle of the window.** On Windows the title was pulled
   left by the room kept for the window buttons, and dialog titles were off centre on every
   platform; now a title is centred on its window and moves aside only if it would run into

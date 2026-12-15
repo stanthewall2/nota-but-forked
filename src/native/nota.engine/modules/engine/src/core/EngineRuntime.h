@@ -117,6 +117,10 @@ class EngineRuntime {
     bool setRenderThreads(int n);
     int renderThreads() const { return pool_->workerCount(); }
     double renderThreadsCpuSeconds() const { return pool_->workersCpuSeconds(); }
+    int readAudioThreadCpuSeconds(double* seconds, int capacity) const {
+        const auto callback = io_.isRunning() ? io_.callbackThread_.load(std::memory_order_relaxed) : 0;
+        return pool_->readThreadCpuSeconds(callback, seconds, capacity);
+    }
 
     // --- Streaming disk audio sources & hybrid anticipative buffering (Phase 6, #1050) ---
     void setStreamThresholdBytes(int64_t bytes);
@@ -169,6 +173,10 @@ class EngineRuntime {
     bool setMeterMarkers(std::span<const engine::MeterMarker> markers);
     void setLoop(bool enabled, double startBeat, double endBeat);
     void setMetronome(bool on);
+    void setClickPreview(int32_t regionBar) { previewRegion_.store(regionBar, std::memory_order_relaxed); }
+    int32_t clickPreviewStep() const {
+        return previewRegion_.load(std::memory_order_relaxed) < 0 ? -1 : previewPulse_.load(std::memory_order_relaxed);
+    }
     void seekBeats(double beat);
     double positionBeats() const { return transport_.uiPositionBeats(); }
     bool transportSnapshot(TransportSnapshot& out) const { return transport_.presentationSnapshot(out); }
@@ -311,6 +319,8 @@ class EngineRuntime {
     int32_t trackMidiSourceAt(int32_t trackId, int32_t index) const;
 
     // --- offline render (tests / export) ---
+    void setOfflineRender(bool offline, double sampleRate = 0.0);
+    void clearOfflineRenderForStart();
     void renderOffline(float* out, int32_t frames);
     // Render at a specific sample rate (WAV export, M6-4). Sets the transport
     // sample rate first, so the backend must be stopped before calling.
@@ -378,6 +388,7 @@ class EngineRuntime {
     void renderAudioClipsAt(const std::vector<AudioClip>& clips, float* dst, int32_t frames, const Transport& clock);
     void fillFrozen(Track& t, float* dst, int32_t frames, double blockStart, double spb); // M7 freeze playback
     void renderMetronome(const Graph* graph, float* out, int32_t numFrames, double blockStartSamples);
+    void renderClickPreview(const Graph* graph, float* out, int32_t frames, double spb, int32_t bar);
     bool renderCountIn(const Graph* graph, float* out, int32_t numFrames, double spb);
     void endCountIn();
     void launchCountInSlot();
@@ -420,6 +431,7 @@ class EngineRuntime {
     static void applyTelemetryMode(const Graph& g, dsp::TelemetryMode mode);
     void releaseVanishedClipNotes(const Graph& before, const Graph& after); // #649
     void propagateSampleRate(double sr);
+    void propagateNonRealtime(bool nonRealtime, bool reprepare);
     void republishWithTrack(int32_t trackId, std::shared_ptr<Track> nt);
     void republishWithTrackRaw(int32_t trackId, std::shared_ptr<Track> nt);
     void pushUndo();
@@ -639,6 +651,11 @@ class EngineRuntime {
     double countInPulsesPerBeat_ = 1.0;
     Transport::ClickPosition countInPattern_{0.0, 0, 4};
     int64_t lastCountInPulse_ = -1;
+    // UI requests a meter region. Only the renderer advances the independent audition phase.
+    std::atomic<int32_t> previewRegion_{-1}, previewPulse_{0};
+    int32_t previewBar_ = -1;
+    double previewPhase_ = 0.0;
+    int previewLastPulse_ = -1;
     int clickRemaining_ = 0;
     double clickPhase_ = 0.0;
     double clickFreq_ = 1000.0;
@@ -794,6 +811,7 @@ class EngineRuntime {
     double freezeCaptureSpb_ = 0.0;
     std::shared_ptr<const Track::FrozenTiming> freezeCaptureTiming_;
     double preparedSR_ = 0.0;
+    bool offlineRenderActive_ = false;
     int32_t preparedBlockCap_ = 2048;
     std::vector<float> clipEnvScratch_;
 
