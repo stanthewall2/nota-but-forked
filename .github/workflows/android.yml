@@ -48,6 +48,26 @@ jobs:
           p='src/managed/Nota.Mcp/NotaMcpServer.Android.cs'; t=open(p).read()
           t2=re.sub(r'public Task StartAsync\(.*?\)\s*=> throw','public Task StartAsync(int port, Action<IServiceCollection> registerToolServices, IUserToolSource? userTools = null)\n        => throw',t,count=1,flags=re.S)
           assert t2!=t; open(p,'w').write(t2)
+          def edit(path,old,new,rx=False):
+              t=open(A+path,encoding='utf-8').read()
+              u=re.sub(old,new,t,count=1) if rx else t.replace(old,new,1)
+              assert u!=t,(path,old); open(A+path,'w',encoding='utf-8').write(u)
+          edit('Nota.App.csproj',"<PropertyGroup Condition=\"'$(NotaAndroid)' == 'true'\">","<PropertyGroup Condition=\"'$(NotaAndroid)' == 'true'\">\n    <DefineConstants>$(DefineConstants);NOTA_ANDROID</DefineConstants>")
+          md.parse(A+'Nota.App.csproj')
+          p=A+'GraphicsStartup.cs'; t=open(p).read()
+          i=t.index('    private AppBuilder ApplyWindows(AppBuilder builder)'); d=0
+          for k in range(t.index('{',i),len(t)):
+              d+=(t[k]=='{')-(t[k]=='}')
+              if d==0: break
+          t=t[:i]+'#if !NOTA_ANDROID\n'+t[i:k+1]+'\n#endif'+t[k+1:]
+          c='if (OperatingSystem.IsWindows()) return ApplyWindows(builder);'; assert c in t
+          open(p,'w').write(t.replace(c,'#if !NOTA_ANDROID\n        '+c+'\n#endif',1))
+          edit('DeviceCards/Instruments/ExternalMidiInstrumentCard.cs',r'var owner = \(Avalonia\.Application\.Current\?[^;]*;','Window? owner = null;',True)
+          edit('CustomDevices/CustomDeviceBody.cs','anchor is null ? null : TopLevel.GetTopLevel(anchor) as Window','(Window?)null')
+          edit('Controls/PlatformPointerLock.cs','_topLevel is Window w','_topLevel is Avalonia.Controls.Window w')
+          edit('ClipEditorView.cs','TopLevel.GetTopLevel(this) is DetailWindow window','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<DetailWindow>(this) is { } window')
+          t=open(A+'App.axaml.cs',encoding='utf-8').read(); n=t.count('SetupAccess.Push(vm.Engine);'); assert n==3
+          open(A+'App.axaml.cs','w',encoding='utf-8').write(t.replace('OutputSetupAccess.Push(vm.Engine);','OutputSetupAccess.Push(vm.Engine.Audio, vm.Engine.Transport);').replace('InputSetupAccess.Push(vm.Engine);','InputSetupAccess.Push(vm.Engine.Audio);'))
           PY
           python3 x.py
           cat > p.py <<'PY'
