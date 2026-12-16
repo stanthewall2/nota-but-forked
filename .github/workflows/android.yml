@@ -78,6 +78,30 @@ jobs:
           edit('MainWindow.axaml','x:Name="ModularBtn" ','x:Name="ModularBtn" IsVisible="False" '); md.parse(A+'MainWindow.axaml')
           for k in ('plug_ins','downloads'):
               edit('PreferencesWindow.cs',r'        \(Loc\.T\("preferences\.'+k+r'"\), new\[\]\n        \{\n[^\n]*\n        \}\),\r?\n','',True)
+          edit('PianoRollView.cs','private const double EdgePx = 6;','private const double EdgePx = 16;')
+          open(A+'Android/UiPump.cs','w',encoding='utf-8').write('''using System;
+          using Avalonia.Threading;
+
+          namespace Nota.App.Droid;
+
+          // Keeps Avalonia's dispatcher draining while the phone is otherwise idle, so the playhead, meters and
+          // button highlights repaint without waiting for the next touch.
+          internal static class UiPump
+          {
+              [System.Runtime.CompilerServices.ModuleInitializer]
+              internal static void Start()
+              {
+                  var handler = new global::Android.OS.Handler(global::Android.OS.Looper.MainLooper!);
+                  Action? tick = null;
+                  tick = () =>
+                  {
+                      try { Dispatcher.UIThread.RunJobs(); } catch { }
+                      handler.PostDelayed(tick!, 16);
+                  };
+                  handler.PostDelayed(tick, 16);
+              }
+          }
+          ''')
           PY
           python3 x.py
           cat > p.py <<'PY'
