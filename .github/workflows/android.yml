@@ -71,6 +71,9 @@ jobs:
           edit('ClipEditorView.cs','TopLevel.GetTopLevel(this) is DetailWindow window','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<DetailWindow>(this) is { } window')
           t=open(A+'App.axaml.cs',encoding='utf-8').read(); n=t.count('SetupAccess.Push(vm.Engine);'); assert n==3
           open(A+'App.axaml.cs','w',encoding='utf-8').write(t.replace('OutputSetupAccess.Push(vm.Engine);','OutputSetupAccess.Push(vm.Engine.Audio, vm.Engine.Transport);').replace('InputSetupAccess.Push(vm.Engine);','InputSetupAccess.Push(vm.Engine.Audio);'))
+          edit('MidiInputPick.cs',r'var owner = \(Avalonia\.Application\.Current\?[^;]*;','Window? owner = null;',True)
+          edit('Scripting/ScriptsPanel.cs','TopLevel.GetTopLevel(this) as Window','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(this)')
+          edit('Scripting/ScriptsPanel.cs','TopLevel.GetTopLevel(this) is not Window owner','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(this) is not { } owner')
           PY
           python3 x.py
           cat > p.py <<'PY'
