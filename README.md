@@ -2,10 +2,10 @@
   <img src="assets/icons/logo.png" alt="Nota logo" width="128" height="128">
 </p>
 
-<h1 align="center">Nota</h1>
+<h1 align="center">Nota (Android Fork)</h1>
 
 <p align="center">
-  <b>A free, open-source digital audio workstation for macOS, Windows and Linux.</b><br>
+  <b>Originally, a free, open-source digital audio workstation for macOS, Windows and Linux. And this repo, now forked for Android.</b><br>
   Record a band, build beats, perform live and mix your tracks.<br>
   No subscription, no account, no feature limits.
 </p>
