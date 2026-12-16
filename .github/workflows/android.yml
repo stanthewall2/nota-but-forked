@@ -180,7 +180,14 @@ jobs:
           echo y | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" >/dev/null
           NDK=$ANDROID_HOME/ndk/28.2.13676358
           dotnet workload install android
-          cmake -S $N -B b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DNOTA_NO_JUCE=ON -DNOTA_BUILD_TESTS=OFF -DNOTA_ENABLE_LTO=OFF -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--undefined-version
+          D=$PWD/deps; mkdir -p $D/hiirroot; EXTRA=""
+          if ! curl -sfL -m 40 -r 0-0 -o /dev/null https://ldesoras.fr/src/hiir-1.50.zip; then
+            git clone -q --depth 1 https://github.com/unevens/hiir $D/hiir-src && ln -s $D/hiir-src $D/hiirroot/hiir && EXTRA="$EXTRA -DCPM_hiir_SOURCE=$D/hiirroot"
+          fi
+          if ! curl -sfL -m 40 -r 0-0 -o /dev/null 'https://sourceforge.net/projects/lame/files/lame/3.100/lame-3.100.tar.gz/download'; then
+            curl -sfL --retry 3 http://archive.ubuntu.com/ubuntu/pool/main/l/lame/lame_3.100.orig.tar.gz | tar xz -C $D && EXTRA="$EXTRA -DCPM_lame_SOURCE=$D/lame-3.100"
+          fi
+          cmake -S $N -B b -G Ninja -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_shared -DCMAKE_BUILD_TYPE=Release -DNOTA_NO_JUCE=ON -DNOTA_BUILD_TESTS=OFF -DNOTA_ENABLE_LTO=OFF -DCMAKE_SHARED_LINKER_FLAGS=-Wl,--undefined-version $EXTRA
           ninja -C b nota_engine
           D=$N/build-android/arm64-v8a; mkdir -p $D
           find b -name '*.so' -exec cp {} $D \;
