@@ -74,6 +74,10 @@ jobs:
           edit('MidiInputPick.cs',r'var owner = \(Avalonia\.Application\.Current\?[^;]*;','Window? owner = null;',True)
           edit('Scripting/ScriptsPanel.cs','TopLevel.GetTopLevel(this) as Window','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(this)')
           edit('Scripting/ScriptsPanel.cs','TopLevel.GetTopLevel(this) is not Window owner','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(this) is not { } owner')
+          ax=open(A+'MainWindow.axaml',encoding='utf-8').read(); i=ax.index('x:Name="ModularBtn"'); tag=ax[ax.rindex('<',0,i):ax.index('>',i)]; assert 'IsVisible' not in tag
+          edit('MainWindow.axaml','x:Name="ModularBtn" ','x:Name="ModularBtn" IsVisible="False" '); md.parse(A+'MainWindow.axaml')
+          for k in ('plug_ins','downloads'):
+              edit('PreferencesWindow.cs',r'        \(Loc\.T\("preferences\.'+k+r'"\), new\[\]\n        \{\n[^\n]*\n        \}\),\r?\n','',True)
           PY
           python3 x.py
           cat > p.py <<'PY'
