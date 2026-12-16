@@ -3,6 +3,8 @@ on:
   workflow_dispatch:
   push:
     paths: ['.github/workflows/android.yml']
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-24.04
@@ -55,13 +57,14 @@ jobs:
           edit('Nota.App.csproj',"<PropertyGroup Condition=\"'$(NotaAndroid)' == 'true'\">","<PropertyGroup Condition=\"'$(NotaAndroid)' == 'true'\">\n    <DefineConstants>$(DefineConstants);NOTA_ANDROID</DefineConstants>")
           md.parse(A+'Nota.App.csproj')
           p=A+'GraphicsStartup.cs'; t=open(p).read()
-          i=t.index('    private AppBuilder ApplyWindows(AppBuilder builder)'); d=0
-          for k in range(t.index('{',i),len(t)):
-              d+=(t[k]=='{')-(t[k]=='}')
-              if d==0: break
-          t=t[:i]+'#if !NOTA_ANDROID\n'+t[i:k+1]+'\n#endif'+t[k+1:]
-          c='if (OperatingSystem.IsWindows()) return ApplyWindows(builder);'; assert c in t
-          open(p,'w').write(t.replace(c,'#if !NOTA_ANDROID\n        '+c+'\n#endif',1))
+          for nm in ('ApplyWindows','ApplyMac','ApplyLinux'):
+              i=t.index('    private AppBuilder '+nm+'(AppBuilder builder)'); d=0
+              for k in range(t.index('{',i),len(t)):
+                  d+=(t[k]=='{')-(t[k]=='}')
+                  if d==0: break
+              t=t[:i]+'#if !NOTA_ANDROID\n'+t[i:k+1]+'\n#endif'+t[k+1:]
+          c='        if (OperatingSystem.IsWindows()) return ApplyWindows(builder);\n        if (OperatingSystem.IsMacOS()) return ApplyMac(builder);\n        return ApplyLinux(builder);\n'; assert c in t
+          open(p,'w').write(t.replace(c,'#if NOTA_ANDROID\n        return builder;\n#else\n'+c+'#endif\n',1))
           edit('DeviceCards/Instruments/ExternalMidiInstrumentCard.cs',r'var owner = \(Avalonia\.Application\.Current\?[^;]*;','Window? owner = null;',True)
           edit('CustomDevices/CustomDeviceBody.cs','anchor is null ? null : TopLevel.GetTopLevel(anchor) as Window','(Window?)null')
           edit('Controls/PlatformPointerLock.cs','_topLevel is Window w','_topLevel is Avalonia.Controls.Window w')
@@ -156,5 +159,13 @@ jobs:
         name: Summarize errors
         run: |
           grep -E 'error [A-Z]+[0-9]+|: (fatal )?error:|CMake Error|fatal:' build.log | sed "s|$PWD/||" | sort -u | head -10 | while read -r l; do echo "::error::$l"; done
+      - if: always()
+        name: Publish logs
+        run: |
+          mkdir -p ci-logs
+          grep -E 'error [A-Z]+[0-9]+|: error:|CMake Error|fatal:' build.log | sed "s|$PWD/||" | sort -u > ci-logs/errors.txt || true
+          tail -n 200 build.log > ci-logs/tail.txt
+          echo "run ${{ github.run_id }} $(date -u)" > ci-logs/status.txt
+          cd ci-logs && git init -q -b ci-logs && git add -A && git -c user.name=ci -c user.email=ci@example.com commit -qm logs && git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" ci-logs
       - uses: actions/upload-artifact@v4
         with: { name: nota-android, path: out/*-Signed.apk }
