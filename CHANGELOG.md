@@ -24,6 +24,10 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 
 ### Added
 
+- Adaptive snap grids now subdivide down to 1/16384 as you zoom in across the
+  Arrangement, Piano Roll and audio clip editor, with deeper horizontal zoom
+  to inspect and align down to sample level while keeping fixed grid steps at
+  1/32 through 4 bars (#1256).
 - Open the DSP meter to inspect buffer load, dropouts and RAM usage. The Advanced
   tab shows logical CPUs by core and separates the audio callback from render workers (#1273).
 - Preview a metronome pattern at project tempo while stopped. Edit up to 32 numbered
@@ -65,6 +69,28 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
   finds it. The Assistant can read a custom device, check a script and leave a draft
   (`draft_custom_device`) that runs only once you apply it; with an editor open, "this" means
   that device.
+- **Custom MIDI effects** (specs/127). **Custom MIDI effect** (browser › MIDI effects ›
+  Custom) is a MIDI effect you write the same way: `onNote(n)` and `onNoteOff(n)` for each
+  note, `onTick(t)` once per block, and `send()` to play a note — the note itself, a copy
+  with a new pitch, velocity or time (`send({ ...n, pitch: n.pitch + 7, at: n.at +
+  beats(delay) })`), or one made with `noteOn()` / `noteOff()`. Notes land on their sample;
+  `beats()` turns note values into time at the tempo; `random`, `quantize`, `chordNote` and
+  `counter` help. A new one starts with a fifth echo. Without `onNoteOff`, a note's echoes
+  end with it. Applying a script while notes are held ends them first, so nothing hangs, and
+  Apply is one undo step. Controllers do not reach a script yet (`onCC` comes later).
+- **Custom instruments** (specs/127). **Custom instrument** (browser › Instruments › Custom)
+  is an instrument you write as one voice: `voice: { noteOn(), noteOff(), process() }`, where
+  `note.pitch`, `note.hz`, `note.velocity`, `note.gate`, `note.pressure` and `note.slide` are
+  the voice's note (MPE included), and `voices: 1–64` says how many play at once. Nota plays
+  them the way its own instruments do: a held pitch retriggers its voice, else a free one,
+  else the oldest released, else the oldest. Each voice keeps its own state and its own
+  oscillators and envelopes (`adsr()` is new). `const s = sample()` declares a sample: load a
+  sound into it on the card (Load…, or drop a file on its row) and play it with
+  `s.play(speed, loop)` (one value, or `[l, r]`) or read it with `s.read(position, channel)`;
+  samples are saved with the project, and a preset of the instrument carries its script and
+  samples. A new one starts with two detuned saws through a
+  filter. Applying a script fades the old voices out over 10 ms; the card shows the sounding
+  voices against the script's, and the editor header its voice count.
 - **Scripts and your own tools** (specs/127). A new **Scripts** panel on the right, above
   the Assistant (both can be open at once; View → Scripts or the title-bar key), runs
   JavaScript that calls any of Nota's MCP operations as `nota.<operation>()`; a run is
@@ -102,6 +128,21 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
   Assistant can draft a patch (`draft_tool_patch`) for you to allow.
 
 ### Fixed
+- **Arrangement clip minimum trim length** (#1255). Trimming or resizing audio and MIDI
+  clips can now shorten them below a 1/16 note down to the active grid subdivision (all the
+  way to 1/16384 in adaptive mode) or freely when snap is off, including unwarped, reversed
+  and warped audio clips.
+- **Save As over another project** (#1247). When saving over another project failed, that
+  project used to lose its version history. Its history is now replaced only once the save
+  succeeds.
+- **Sample analyses kept on quit** (#1247). Quitting Nota now saves the sample library's
+  newest analyses, which used to wait for the next periodic save, so the next launch doesn't
+  analyse those files again. Running scripts also stop before the engine shuts down.
+- **Arrangement clip drag destinations** (#1247). An audio clip dragged over a group row no
+  longer appears to land there and then jump back on release: group rows refuse dragged
+  clips on move and copy, as ⌥↑/⌥↓ already did. A clip drag now cancels when tracks
+  are added, removed or reordered while it is held, so clips no longer land a track off from
+  the preview.
 - **Offline processing mode for hosted plug-ins** (#1156). Master export, stem export, track
   freeze, and range bounce now switch hosted VST3 (`kOffline`), AudioUnit
   (`kAudioUnitProperty_OfflineRender`), and VST2 (`kVstProcessLevelOffline`) plug-ins into

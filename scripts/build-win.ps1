@@ -42,6 +42,19 @@ dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --similar
 Write-Host "==> Headless Appearance preferences"
 dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --appearance
 
+Write-Host "==> Headless device tabs"
+dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --device-tabs
+Write-Host "==> Headless Arrangement clip copy and group move"
+dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --arrangement-clip-copy
+Write-Host "==> Headless Piano Roll note stretch"
+dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --piano-roll-stretch
+Write-Host "==> Headless menu and palette commands"
+dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --commands
+Write-Host "==> Headless startup and shutdown"
+dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --startup
+Write-Host "==> Headless project open and save"
+dotnet run --project tests/Nota.ModularUiTest -c Release --no-build -- --project-open
+
 Write-Host "==> Smoke test"
 dotnet tests/Nota.SmokeTest/bin/Release/net10.0/Nota.SmokeTest.dll   # built with Nota.sln above
 

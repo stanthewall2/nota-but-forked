@@ -35,6 +35,7 @@ struct HybridStats {
     int64_t cacheHits = 0;
     int64_t cacheMisses = 0;
     int64_t invalidations = 0;
+    int64_t dropTicks = 0;
 };
 
 } // namespace nota::engine
@@ -73,7 +74,7 @@ class NOTA_ENGINE_CORE_API Engine::Diagnostics {
     engine::HybridMode hybridBufferingMode() const;
     engine::HybridStats hybridStats() const;
 
-    void setOfflineRender(bool offline, double sampleRate = 0.0);
+    bool setOfflineRender(bool offline, double sampleRate = 0.0);
     void renderOffline(float* out, int32_t frames);
     void renderOffline(float* out, int32_t frames, double sampleRate);
 
