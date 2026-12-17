@@ -188,6 +188,10 @@ jobs:
           rm -rf $N/pluginhost/android $N/src/audio_io
           rm -f x.py p.py
           echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
+          echo y | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" >/dev/null
+          NDK=$ANDROID_HOME/ndk/28.2.13676358
+          test -f $NDK/build/cmake/android.toolchain.cmake || { echo "fatal: Android NDK not installed at $NDK"; exit 1; }
+          dotnet workload install android
           D=$PWD/deps; mkdir -p $D/hiirroot; EXTRA=""
           if ! curl -sfL -m 40 -r 0-0 -o /dev/null https://ldesoras.fr/src/hiir-1.50.zip; then
             git clone -q --depth 1 https://github.com/unevens/hiir $D/hiir-src && ln -s $D/hiir-src $D/hiirroot/hiir && EXTRA="$EXTRA -DCPM_hiir_SOURCE=$D/hiirroot"
