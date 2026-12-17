@@ -33,6 +33,14 @@ jobs:
           res(A+'ClipPropsView.cs',lambda m:m[1])
           res(A+'Nota.App.csproj',lambda m:m[1]+'  </ItemGroup>\n\n'+m[2])
           res(A+'TrackInspectorView.cs',lambda m:m[2]+'        var track = _tracks.FindById(id);\n')
+          def appres(m):
+              if 'static void Shutdown(' in m[1]: return m[1]+m[2]
+              assert 'OnAppCommand' in m[1]
+              return ("    // macOS application-menu items run the main window's registered command.\n"
+                      "    private MainWindow? MainWin => AppWindows.Main as MainWindow;\n"
+                      "    private void OnAppCommand(object? sender, EventArgs e)\n    {\n"
+                      "        if (sender is NativeMenuItem item && Commands.GetId(item) is { } id) MainWin?.CommandsRegistry.Run(id);\n    }\n")
+          res(A+'App.axaml.cs',appres)
           s=open(A+'Nota.App.csproj').read()
           s=re.sub(r'<AndroidNativeLibrary Include="\$\(NotaAndroidNativeDir\)/arm64-v8a/[^>]*/>','<AndroidNativeLibrary Include="$(NotaAndroidNativeDir)/arm64-v8a/*.so" Abi="arm64-v8a" />',s).replace('<SupportedOSPlatformVersion>26<','<SupportedOSPlatformVersion>28<')
           open(A+'Nota.App.csproj','w').write(s)
@@ -102,6 +110,9 @@ jobs:
               }
           }
           ''')
+          import subprocess
+          bad=subprocess.run(['grep','-rlE','^(<<<<<<<|>>>>>>>) ','src'],capture_output=True,text=True).stdout.split()
+          assert not bad,('unresolved merge conflicts',bad)
           PY
           python3 x.py
           cat > p.py <<'PY'
@@ -177,9 +188,6 @@ jobs:
           rm -rf $N/pluginhost/android $N/src/audio_io
           rm -f x.py p.py
           echo '{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}' > global.json
-          echo y | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "ndk;28.2.13676358" >/dev/null
-          NDK=$ANDROID_HOME/ndk/28.2.13676358
-          dotnet workload install android
           D=$PWD/deps; mkdir -p $D/hiirroot; EXTRA=""
           if ! curl -sfL -m 40 -r 0-0 -o /dev/null https://ldesoras.fr/src/hiir-1.50.zip; then
             git clone -q --depth 1 https://github.com/unevens/hiir $D/hiir-src && ln -s $D/hiir-src $D/hiirroot/hiir && EXTRA="$EXTRA -DCPM_hiir_SOURCE=$D/hiirroot"
