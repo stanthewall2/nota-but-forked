@@ -113,6 +113,13 @@ jobs:
           import subprocess
           bad=subprocess.run(['grep','-rlE','^(<<<<<<<|>>>>>>>) ','src'],capture_output=True,text=True).stdout.split()
           assert not bad,('unresolved merge conflicts',bad)
+          _pat=re.compile(r'TopLevel\.GetTopLevel\(\w+\) as Window\b'); _n=0
+          for d,_,fs in os.walk(A):
+              for f in fs:
+                  if f.endswith('.cs') and f!='WindowOf.cs' and '/obj' not in d and '/bin' not in d:
+                      p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
+                      if _pat.search(t): open(p,'w',encoding='utf-8').write(_pat.sub('(Window?)null',t)); _n+=1
+          assert _n>=2,_n
           PY
           python3 x.py
           cat > p.py <<'PY'
