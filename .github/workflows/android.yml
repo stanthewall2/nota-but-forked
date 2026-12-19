@@ -1,3 +1,6 @@
+# Android build for Nota. The step below merges the nota-android work (adrvvip/nota-android) into this repo,
+# then applies the port edits (packed text): no plugin hosting, AAudio output, Android window stand-ins,
+# hidden Modular tab and Plug-ins/Downloads pages, repaint pump, wider note edge, touch hold = right-click.
 name: Android APK
 on:
   workflow_dispatch:
@@ -25,194 +28,93 @@ jobs:
           git merge --no-commit --no-ff FETCH_HEAD || true
           git checkout HEAD -- $N/CMakeLists.txt $N/cmake
           git checkout --ours .github/workflows/android.yml 2>/dev/null || true
-          cat > x.py <<'PY'
-          import re
-          pat=re.compile(r'<<<<<<< HEAD\n(.*?)=======\n(.*?)>>>>>>> [0-9a-f]+\n',re.S)
-          def res(f,fn): s=open(f).read(); open(f,'w').write(pat.sub(fn,s))
-          A='src/managed/Nota.App/'; N='src/native/nota.engine/'
-          res(A+'ClipPropsView.cs',lambda m:m[1])
-          import subprocess
-          _cp=A+'Nota.App.csproj'
-          subprocess.run(['git','checkout','HEAD','--',_cp],check=True)
-          _ours=open(_cp,encoding='utf-8').read()
-          _adr=subprocess.check_output(['git','show','FETCH_HEAD:'+_cp],text=True,encoding='utf-8')
-          _i=_adr.index('  <!-- Android build (-p:NotaAndroid=true)'); _j=_adr.index("<ItemGroup Condition=\"'$(NotaAndroid)' != 'true'\">"); _j=_adr.index('</ItemGroup>',_j)+len('</ItemGroup>\n')
-          _blk=_adr[_i:_j]; _ver=re.search(r'<PackageReference Include="Avalonia" Version="([^"]+)"',_ours).group(1)
-          _blk=re.sub(r'(Include="Avalonia\.Android" Version=)"[^"]+"',r'\1"'+_ver+'"',_blk)
-          _ours=_ours.replace('</Project>','\n'+_blk+'\n</Project>',1)
-          for _p in ('Avalonia.Desktop','Avalonia.Wayland'):
-              _ours=re.sub(r'(<PackageReference Include="'+_p+r'" Version="[^"]+")( ?/>)',lambda m:m[1]+' Condition="\'$(NotaAndroid)\' != \'true\'"'+m[2],_ours)
-          _ours=_ours.replace("<NotaCopyNative Condition=\"'$(NotaTargetMac)' == 'true' or '$(NotaTargetWin)' == 'true' or '$(NotaTargetLinux)' == 'true'\">","<NotaCopyNative Condition=\"'$(NotaAndroid)' != 'true' and ('$(NotaTargetMac)' == 'true' or '$(NotaTargetWin)' == 'true' or '$(NotaTargetLinux)' == 'true')\">")
-          open(_cp,'w',encoding='utf-8').write(_ours)
-          res('src/managed/Nota.Mcp/Nota.Mcp.csproj',lambda m:m[2]+''.join(l+'\n' for l in m[1].splitlines() if 'FrameworkReference' not in l))
-          res(A+'TrackInspectorView.cs',lambda m:m[2]+'        var track = _tracks.FindById(id);\n')
-          def appres(m):
-              if 'static void Shutdown(' in m[1]: return m[1]+m[2]
-              assert 'OnAppCommand' in m[1]
-              return ("    // macOS application-menu items run the main window's registered command.\n"
-                      "    private MainWindow? MainWin => AppWindows.Main as MainWindow;\n"
-                      "    private void OnAppCommand(object? sender, EventArgs e)\n    {\n"
-                      "        if (sender is NativeMenuItem item && Commands.GetId(item) is { } id) MainWin?.CommandsRegistry.Run(id);\n    }\n")
-          res(A+'App.axaml.cs',appres)
-          s=open(A+'Nota.App.csproj').read()
-          s=re.sub(r'<AndroidNativeLibrary Include="\$\(NotaAndroidNativeDir\)/arm64-v8a/[^>]*/>','<AndroidNativeLibrary Include="$(NotaAndroidNativeDir)/arm64-v8a/*.so" Abi="arm64-v8a" />',s).replace('<SupportedOSPlatformVersion>26<','<SupportedOSPlatformVersion>28<')
-          open(A+'Nota.App.csproj','w').write(s)
-          import xml.dom.minidom as md; md.parse(A+'Nota.App.csproj')
-          src=open(N+'src/audio_io/android/Midi_android.cpp').read()
-          sigs=re.findall(r'^extern "C" NOTA_API void nota_android_midi_\w+\(.*?\)+ \{',src,re.M|re.S); assert len(sigs)==4
-          open(N+'modules/c_abi/src/abi_pluginscanner.cpp','a').write('\n// Android USB MIDI is not wired to the new MIDI driver layer yet: these keep the app loading.\n'+''.join(x+'}\n' for x in sigs))
-          import os
-          for d,_,fs in os.walk(A):
-              for f in fs:
-                  if f.endswith('.cs'):
-                      p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
-                      if 'using static' in t and 'ClipEditorKit;' in t and 'static TextBlock Mono(' not in t:
-                          open(p,'w',encoding='utf-8').write(re.sub(r'(?<![.\w])Mono\(','ClipEditorKit.Mono(',t))
-          p='src/managed/Nota.Mcp/NotaMcpServer.Android.cs'; t=open(p).read()
-          t2=re.sub(r'public Task StartAsync\(.*?\)\s*=> throw','public Task StartAsync(int port, Action<IServiceCollection> registerToolServices, IUserToolSource? userTools = null)\n        => throw',t,count=1,flags=re.S)
-          assert t2!=t; open(p,'w').write(t2)
-          def edit(path,old,new,rx=False):
-              t=open(A+path,encoding='utf-8').read()
-              u=re.sub(old,new,t,count=1) if rx else t.replace(old,new,1)
-              assert u!=t,(path,old); open(A+path,'w',encoding='utf-8').write(u)
-          edit('Nota.App.csproj',"<PropertyGroup Condition=\"'$(NotaAndroid)' == 'true'\">","<PropertyGroup Condition=\"'$(NotaAndroid)' == 'true'\">\n    <DefineConstants>$(DefineConstants);NOTA_ANDROID</DefineConstants>")
-          md.parse(A+'Nota.App.csproj')
-          p=A+'GraphicsStartup.cs'; t=open(p).read()
-          for nm in ('ApplyWindows','ApplyMac','ApplyLinux'):
-              i=t.index('    private AppBuilder '+nm+'(AppBuilder builder)'); d=0
-              for k in range(t.index('{',i),len(t)):
-                  d+=(t[k]=='{')-(t[k]=='}')
-                  if d==0: break
-              t=t[:i]+'#if !NOTA_ANDROID\n'+t[i:k+1]+'\n#endif'+t[k+1:]
-          c='        if (OperatingSystem.IsWindows()) return ApplyWindows(builder);\n        if (OperatingSystem.IsMacOS()) return ApplyMac(builder);\n        return ApplyLinux(builder);\n'; assert c in t
-          open(p,'w').write(t.replace(c,'#if NOTA_ANDROID\n        return builder;\n#else\n'+c+'#endif\n',1))
-          edit('DeviceCards/Instruments/ExternalMidiInstrumentCard.cs',r'var owner = \(Avalonia\.Application\.Current\?[^;]*;','Window? owner = null;',True)
-          edit('CustomDevices/CustomDeviceBody.cs','anchor is null ? null : TopLevel.GetTopLevel(anchor) as Window','(Window?)null')
-          edit('Controls/PlatformPointerLock.cs','_topLevel is Window w','_topLevel is Avalonia.Controls.Window w')
-          edit('ClipEditorView.cs','TopLevel.GetTopLevel(this) is DetailWindow window','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<DetailWindow>(this) is { } window')
-          t=open(A+'App.axaml.cs',encoding='utf-8').read(); n=t.count('SetupAccess.Push(vm.Engine);'); assert n==3
-          open(A+'App.axaml.cs','w',encoding='utf-8').write(t.replace('OutputSetupAccess.Push(vm.Engine);','OutputSetupAccess.Push(vm.Engine.Audio, vm.Engine.Transport);').replace('InputSetupAccess.Push(vm.Engine);','InputSetupAccess.Push(vm.Engine.Audio);'))
-          edit('MidiInputPick.cs',r'var owner = \(Avalonia\.Application\.Current\?[^;]*;','Window? owner = null;',True)
-          edit('Scripting/ScriptsPanel.cs','TopLevel.GetTopLevel(this) as Window','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(this)')
-          edit('Scripting/ScriptsPanel.cs','TopLevel.GetTopLevel(this) is not Window owner','Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(this) is not { } owner')
-          ax=open(A+'MainWindow.axaml',encoding='utf-8').read(); i=ax.index('x:Name="ModularBtn"'); tag=ax[ax.rindex('<',0,i):ax.index('>',i)]; assert 'IsVisible' not in tag
-          edit('MainWindow.axaml','x:Name="ModularBtn" ','x:Name="ModularBtn" IsVisible="False" '); md.parse(A+'MainWindow.axaml')
-          for k in ('plug_ins','downloads'):
-              edit('PreferencesWindow.cs',r'        \(Loc\.T\("preferences\.'+k+r'"\), new\[\]\n        \{\n[^\n]*\n        \}\),\r?\n','',True)
-          edit('PianoRollView.cs','private const double EdgePx = 6;','private const double EdgePx = 16;')
-          open(A+'Android/UiPump.cs','w',encoding='utf-8').write('''using System;
-          using Avalonia.Threading;
-
-          namespace Nota.App.Droid;
-
-          // Keeps Avalonia's dispatcher draining while the phone is otherwise idle, so the playhead, meters and
-          // button highlights repaint without waiting for the next touch.
-          internal static class UiPump
-          {
-              [System.Runtime.CompilerServices.ModuleInitializer]
-              internal static void Start()
-              {
-                  var handler = new global::Android.OS.Handler(global::Android.OS.Looper.MainLooper!);
-                  Action? tick = null;
-                  tick = () =>
-                  {
-                      try { Dispatcher.UIThread.RunJobs(); } catch { }
-                      handler.PostDelayed(tick!, 16);
-                  };
-                  handler.PostDelayed(tick, 16);
-              }
-          }
-          ''')
-          edit('GraphicsStartup.cs',r'([ \t]*if \(OperatingSystem\.IsLinux\(\) && CanUseWayland\(Choice\.Rendering\)\)\s*\n[ \t]*builder\.UseWaylandWithFallback\(\);\n)',r'#if !NOTA_ANDROID\n\1#endif\n',True)
-          import subprocess
-          bad=subprocess.run(['grep','-rlE','^(<<<<<<<|>>>>>>>) ','src'],capture_output=True,text=True).stdout.split()
-          assert not bad,('unresolved merge conflicts',bad)
-          _pat=re.compile(r'TopLevel\.GetTopLevel\(\w+\) as Window\b'); _n=0
-          for d,_,fs in os.walk(A):
-              for f in fs:
-                  if f.endswith('.cs') and f!='WindowOf.cs' and '/obj' not in d and '/bin' not in d:
-                      p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
-                      if _pat.search(t): open(p,'w',encoding='utf-8').write(_pat.sub('(Window?)null',t)); _n+=1
-          assert _n>=2,_n
-          _p2=re.compile(r'TopLevel\.GetTopLevel\((\w+)\) is not Window (\w+)\b')
-          for d,_,fs in os.walk(A):
-              for f in fs:
-                  if f.endswith('.cs') and f!='WindowOf.cs' and '/obj' not in d and '/bin' not in d:
-                      p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
-                      if _p2.search(t): open(p,'w',encoding='utf-8').write(_p2.sub(r'Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(\1) is not { } \2',t))
-          for _d,_,_fs in os.walk('src'):
-              for _f in _fs:
-                  if _f.endswith(('.csproj','.props','.axaml')) and '/obj' not in _d and '/bin' not in _d: md.parse(os.path.join(_d,_f))
-          PY
+          base64 -d <<'B64' | python3 -c "import zlib,sys;sys.stdout.buffer.write(zlib.decompress(sys.stdin.buffer.read()))" > x.py
+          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
+          B64
           python3 x.py
-          cat > p.py <<'PY'
-          import re
-          R='src/native/nota.engine/'
-          def sub(f,old,new):
-              s=open(R+f).read(); assert old in s,(f,old); open(R+f,'w').write(s.replace(old,new,1))
-          sub('cmake/dependencies.cmake','CPMAddPackage(\n    NAME JUCE','if(NOT NOTA_NO_JUCE)\nCPMAddPackage(\n    NAME JUCE')
-          s=open(R+'cmake/dependencies.cmake').read(); i=s.index('NAME JUCE'); j=s.index('\n)\n',i)+3
-          open(R+'cmake/dependencies.cmake','w').write(s[:j]+'endif()\n'+s[j:])
-          sub('modules/pluginhost/CMakeLists.txt','set(NOTA_HOST_JUCE_DEFS','''if(NOTA_NO_JUCE)
-            nota_add_shared_module(nota_pluginhost ALIAS pluginhost OUTPUT_NAME nota_pluginhost EXPORT_MACRO NOTA_PLUGINHOST
-              PUBLIC_HEADERS ${NOTA_PLUGINHOST_PUBLIC_HEADERS}
-              SOURCES src/PluginHostBackendRegistry.cpp src/PluginHostModule.cpp src/NoPlugins.cpp)
-            target_link_libraries(nota_pluginhost PUBLIC nota::dsp nota::math PRIVATE nota::core)
-            return()
-          endif()
-          set(NOTA_HOST_JUCE_DEFS''')
-          sub('modules/engine/CMakeLists.txt','PRIVATE pthread dl m)','PRIVATE dl m)')
-          open(R+'modules/pluginhost/src/NoPlugins.cpp','w').write('''#include "nota/pluginhost/PluginHostModule.h"
-          #include "nota/dsp/Device.h"
-          #include "nota/dsp/Instrument.h"
-          namespace nota::pluginhost {
-          namespace detail {
-          void registerJuceHostBackends(PluginHostBackendRegistry&) {}
-          void registerVst2HostBackend(PluginHostBackendRegistry&) {}
-          }
-          using I=std::shared_ptr<dsp::Instrument>; using D=std::shared_ptr<dsp::Device>; using P=PluginHostImpl;
-          P::PluginHostImpl(std::shared_ptr<dsp::IPluginCatalog> c, PluginHostBackendRegistry* r)
-            : catalog_(std::move(c)), registry_(r ? r : &PluginHostBackendRegistry::instance()) {}
-          P::~PluginHostImpl() = default;
-          void P::setCatalog(std::shared_ptr<dsp::IPluginCatalog> c) { std::lock_guard l(catalogMutex_); catalog_=std::move(c); }
-          std::shared_ptr<dsp::IPluginCatalog> P::catalog() const { std::lock_guard l(catalogMutex_); return catalog_; }
-          PluginHostBackendRegistry& P::backendRegistry() const noexcept { return *registry_; }
-          I P::createInstrument(int32_t,double,int32_t) { return {}; }
-          D P::createEffect(int32_t,double,int32_t) { return {}; }
-          I P::createInstrumentById(const std::string&,double,int32_t) { return {}; }
-          D P::createEffectById(const std::string&,double,int32_t) { return {}; }
-          dsp::PluginLoadsServiced P::servicePluginLoads() { return {}; }
-          int32_t P::pendingPluginLoads() const { return 0; }
-          void P::setPluginAutoloadScope(bool) {}
-          std::string P::takeFrozenPluginNotice() { return {}; }
-          void P::setAudioWorkgroup(void*) {}
-          void P::pumpMessageThreadIfNeeded() {}
-          bool P::openTestWindow() { return false; }
-          int32_t P::pumpMessages() { return 0; }
-          }
-          ''')
-          c='modules/pluginscanner/CMakeLists.txt'
-          sub(c,'    src/backends/juce/JucePluginFormatBackend.cpp\n)','    src/NoJuce.cpp\n)')
-          sub(c,'        juce::juce_audio_processors\n        juce::juce_recommended_config_flags\n','')
-          open(R+'modules/pluginscanner/src/NoJuce.cpp','w').write('#include "nota/pluginscanner/PluginFormatRegistry.h"\nnamespace nota::pluginscanner::detail { void registerJuceFormatBackends(PluginFormatRegistry&) {} }\n')
-          c='modules/io/CMakeLists.txt'
-          s=open(R+c).read().replace('__LINUX_ALSA__','__RTMIDI_DUMMY__').replace('asound pthread dl m','dl m log'); open(R+c,'w').write(s)
-          sub('modules/io/src/audio/drivers/nota_miniaudio.h','#elif defined(__linux__)\n#define MA_ENABLE_PULSEAUDIO','#elif defined(__ANDROID__)\n#define MA_ENABLE_AAUDIO\n#define MA_ENABLE_OPENSL\n#elif defined(__linux__)\n#define MA_ENABLE_PULSEAUDIO')
-          f=R+'modules/engine/src/render/HybridBufferController.cpp'
-          s=open(f).read(); assert 'std::atomic_ref<' in s
-          s=s.replace('std::atomic_ref<','NotaRef<').replace('namespace nota::detail {','''#include <atomic>
-          namespace {
-          template <class T> struct NotaRef {
-              static constexpr bool is_always_lock_free = __atomic_always_lock_free(sizeof(T), 0);
-              static constexpr unsigned long required_alignment = alignof(T);
-              T* p; explicit NotaRef(T& v) : p(&v) {}
-              T load(std::memory_order o) const { T r; __atomic_load(p, &r, static_cast<int>(o)); return r; }
-              void store(T v, std::memory_order o) const { __atomic_store(p, &v, static_cast<int>(o)); }
-          };
-          }
-          namespace nota::detail {''',1)
-          open(f,'w').write(s)
-          PY
+          base64 -d <<'B64' | python3 -c "import zlib,sys;sys.stdout.buffer.write(zlib.decompress(sys.stdin.buffer.read()))" > p.py
+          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
+          B64
           python3 p.py
           git rm -rqf $N/pluginhost/android $N/src/audio_io 2>/dev/null || true
           rm -rf $N/pluginhost/android $N/src/audio_io
