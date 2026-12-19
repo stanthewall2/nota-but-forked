@@ -123,6 +123,7 @@ jobs:
               }
           }
           ''')
+          edit('GraphicsStartup.cs',r'([ \t]*if \(OperatingSystem\.IsLinux\(\) && CanUseWayland\(Choice\.Rendering\)\)\s*\n[ \t]*builder\.UseWaylandWithFallback\(\);\n)',r'#if !NOTA_ANDROID\n\1#endif\n',True)
           import subprocess
           bad=subprocess.run(['grep','-rlE','^(<<<<<<<|>>>>>>>) ','src'],capture_output=True,text=True).stdout.split()
           assert not bad,('unresolved merge conflicts',bad)
