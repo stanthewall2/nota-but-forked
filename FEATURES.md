@@ -2,7 +2,7 @@
 # Nota — full feature list
 
 A consolidated list of what Nota (a cross-platform DAW) can do, as of version
-**0.62.3** (plus changes in development on `main`). This document describes what is
+**0.63.1** (plus changes in development on `main`). This document describes what is
 implemented in the code, not what is planned. Sources: `CHANGELOG.md`, `README.md`,
 `ARCHITECTURE.md`.
 
@@ -36,6 +36,8 @@ Contents
   (any installed driver; falls back to WASAPI if it can't start), WinMM MIDI, **VST3 + VST2** hosting. Distributed as an Inno Setup installer
   (`Nota-Setup-<version>-x64.exe`; arm64 is also built).
 - **Linux**: PulseAudio/ALSA (via miniaudio), ALSA MIDI (RtMidi), **VST3 + VST2** hosting.
+  With **Automatic** or **EGL**, Nota prefers native Wayland and falls back to X11.
+  **GLX**, **Vulkan**, **CPU** and safe graphics mode require X11 or XWayland.
   Distributed as a portable **AppImage** (`Nota-<version>-<arch>`) that runs on any distro
   with glibc ≥ 2.28 (RHEL/Alma/Rocky 8+, Debian 10+, Ubuntu 18.10+). On **NixOS** (or any
   Linux with Nix) `nix run github:nota-daw/nota` builds and runs a Nix package from the
@@ -233,7 +235,7 @@ own window — see
   - **Rename in place** — double-click a track name in the Arrangement to edit it; Enter
     renames the track, ⇧Enter also gives its clips the new name, Esc cancels.
   - **Track headers left or right** — View ▸ Track headers on the right (or Settings →
-    Appearance → Track headers) moves the header column, the return / master headers and
+    Layout → Track headers) moves the header column, the return / master headers and
     the header strips to the right edge, so the timeline starts at the left; remembered
     for every project.
   - **Group rows are slim** — a group collapses to a titled bar with its disclosure,
@@ -258,8 +260,8 @@ own window — see
     hand always shows its name.
 - **Snap grid** (the arrangement, and the clip editors — piano roll and audio — which
   share one setting; remembered app-wide): **Auto** follows the zoom so you snap to the
-  lines you see — finer as you zoom in, whole bars zoomed out — in **Narrow / Medium /
-  Wide** density; or a fixed step from 1/32 to 4 bars (its label dims when it is finer
+  lines you see — finer as you zoom in, whole bars zoomed out, down to 1/16384 for sample-level
+  alignment — in **Narrow / Medium / Wide** density; or a fixed step from 1/32 to 4 bars (its label dims when it is finer
   than the drawn lines). **Triplets** in both modes. The toolbar's GRID cell and the piano
   roll's header chip open a menu with every option, as does the audio clip editor's header
   (trim brackets, warp markers and envelope points snap); ⌘1 / ⌘2 narrow / widen (in Auto,
@@ -472,7 +474,7 @@ own window — see
 ## MIDI and virtual instruments
 
 - **MIDI clip**: notes (pitch, start, length, velocity).
-- **Piano Roll**: draw, move, stretch and delete notes on the snap grid; **QUANTIZE** with
+- **Piano Roll**: the full MIDI range, C−1 to G9; draw, move, stretch and delete notes on the snap grid; **QUANTIZE** with
   its own step (1/32 … 1/2, triplets; independent of the zoom) and strength; a velocity
   editor; transposing the selection. One toolbar combines the clip picker, dock controls,
   **Notes** and **Envelopes**, the tool palette and its options, snap and scale,
@@ -607,8 +609,10 @@ own window — see
   - **Map manager** (View → **Articulation maps…**, or **Edit maps…** in the inspector): the
     library's maps and any a project track holds; create, import, duplicate, delete, export
     `.notamap`; add, copy, remove and reorder articulations and edit their names, colour, group,
-    trigger, actions, offsets, enabled state and the default. **Save** updates every track using
-    the map in one undo step.
+    trigger, actions, offsets, enabled state and the default. Hide **Map library** to give the
+    selected articulation more space. **MIDI actions** lists messages in send order. Focus a
+    keyswitch field to see its pitch and velocity on the keyboard preview. Hover over a
+    setting for help. **Save** updates every track using the map in one undo step.
   - **Note colours**: **Colour by articulation** in the side panel's Display section colours
     notes by articulation.
   - Maps, offsets and note articulations are saved with the project, which opens without the
@@ -633,8 +637,8 @@ own window — see
 - **Clip editor side panel**: one panel per clip editor (MIDI and audio) with a rail of
   section icons. Sections stack while they fit the editor's height; when it is short, a click
   on the rail shows that section and the ones after it that fit. It never scrolls — rows that
-  don't fit move to **More…**. On the left by default, Settings → Editing → **Side panel** puts
-  it on the right; the panel toggle in the header hides it.
+  don't fit move to **More…**. On the left by default, Settings → Layout → **Clip editor panel**
+  puts it on the right; the panel toggle in the header hides it.
 - **Pattern (step sequencer)**: every MIDI clip has a **Pattern** tab in the detail panel,
   between Devices and Clip. It shows a step grid with one row per note. On a Drum Rack the
   rows are its loaded pads. On any other instrument track the rows are every semitone of
@@ -694,7 +698,11 @@ own window — see
     adjacent **×** to hide it while preserving data, plus a **127 / 64 / 0** value scale.
     Extra lanes scroll vertically and share the notes' horizontal zoom and position.
     Stacked clips scroll in their strip to keep notes visible. Drag the divider above Velocity
-    or a CC lane to resize it; heights return across editor reopening and restarts.
+    or a CC lane to resize it; heights return across editor reopening and restarts. Drag the
+    divider well down past the smallest usable height, or press the Lanes chip in the clip
+    editor's header, to fold the whole lane area into a thin handle: the notes take the room,
+    and a click on the handle (or lifting it) brings the lanes back. The folded state is
+    remembered across reopening and restarts.
   - **Controller lane in the piano roll** — the fifth tab of the lane under the notes edits
     any controller: use its in-lane dropdown (the clip's controllers first, then
     Sustain, Mod wheel, Pitch wheel, Channel pressure, Expression, Breath and **Other CC**).
@@ -719,7 +727,8 @@ own window — see
   piano roll draws it over the note (bend as the pitch it played, pressure as a shade).
   - **MPE lanes in the piano roll** — the lane under the notes switches between **VEL**,
     **BEND**, **PRES** and **SLIDE**. In an MPE lane every note's curve sits over its own
-    span; drag across a selected note to draw its curve (⌥ for a straight line), drag a point
+    span; drag across a selected note to draw its curve (⌥ for a straight line), go back over
+    a stretch you already drew and the return pass replaces it, drag a point
     to move it, double-click to add or delete a point, right-click for **Clear Bend /
     Pressure / Slide** and **Clear All Expression**. The bend lane scales itself (±2, 12, 24,
     48 or 96 semitones) and its **±N st** label picks the least range it shows, so a big bend
@@ -1750,6 +1759,8 @@ audio effects after it keep running and keep their settings; saved with the proj
   (**CBR 128/192/256/320 kbps**, 320 default). MP3 tops out at 48 kHz, so 96 kHz is
   not selectable for it; the footer size estimate follows the format.
 - **Export stems** (individual tracks) in the selected format.
+- Export, freeze and bounce switch hosted VST3, AU and VST2 plug-ins (inside racks too) into
+  offline mode, so disk-streaming sample libraries finish their reads instead of dropping notes.
 - **Normalize −1 dBTP** — against the true (inter-sample) peak, estimated with 4×
   oversampling: one render to a temporary file, peak measurement, then a rewrite with the
   exact make-up gain, so there is no risk of overshooting the ceiling because a second
@@ -1881,12 +1892,17 @@ audio effects after it keep running and keep their settings; saved with the proj
   a Nota Rhythm voice): the title bar carries the device, track, preset picker, bypass and
   S / L size switch; a footer shows where the device sits, its live voice count and type.
 - **Edit Tags** — the browser's tag editor.
-- **Detail panel (Devices / Pattern / Clip)** — opens on a double-click: a track header shows
-  its devices, a clip or a filled Session slot opens in the Clip tab; also View → Toggle
+- **Detail panel (Devices / Pattern / Clip)** — opens on a double-click: empty space in a track
+  header shows its devices, a clip or a filled Session slot opens in the Clip tab; also View → Toggle
   detail panel and Show devices. A plain click on a track, clip, mixer strip or slot only
   selects; an open panel follows the selection. A plug-in instrument's own window opens
   from **Open editor** on its card. Settings → Editing → **Open the detail panel when
-  you select a track or clip** makes every selection open it.
+  you select a track or clip** makes every selection open it. Settings → Appearance →
+  **Detail panel tabs** switches between icons (default) and text. Clip and Pattern share
+  a manual height across launches. Double-click the splitter to restore the default.
+  Settings → Layout → **Detail panel** docks it at the **Bottom** (full width, the default) or
+  in the **Center** (under the main view only, the browser running full height; a docked
+  Mixer moves with it).
 - **Devices/Clip panel in its own window** — the ⧉ button in the bottom panel's header
   detaches it with the clip editor above the device chain. Use **Devices** in the detached
   Piano Roll toolbar to hide the chain and make room for the note grid and velocity lane.
@@ -1993,9 +2009,15 @@ audio effects after it keep running and keep their settings; saved with the proj
   Smaller / Default / Larger / Largest steps every text by −1 to +2 pt without changing the
   layout (device cards keep theirs), live and remembered. **Waveform** —
   **Smooth** (default), **Solid** or **Bars** for audio clips on the lanes. **Phrase
-  lines** — Off / 4 / 8 / 16 / 32 bars (see Snap grid). **Track headers** — Left / Right
-  side of the arrangement's track list. **Menu bar** (Windows / Linux) — Hidden (default;
+  lines** — Off / 4 / 8 / 16 / 32 bars (see Snap grid). **Menu bar** (Windows / Linux) — Hidden (default;
   the ☰ key gives the menu) or Shown.
+- **Layout**: a live preview of the main window over four rows of cards, the block being
+  set lit in the preview. **Browser** — the left (default) or the right side of the main
+  window. **Detail panel** — **Bottom** (full width, default) or **Center**
+  (under the main view only; the browser runs full height). **Track headers** — Left / Right
+  side of the Arrangement and Session track list. **Clip editor panel** — Left (default) or
+  Right for the clip editors' side panel. All apply at once, and the browser keeps its fold,
+  resize and reset on either side.
 - **Graphics**: **Rendering** — Automatic (the graphics card, falling back to the CPU), a
   specific method (Windows: ANGLE (Direct3D), OpenGL, Vulkan (experimental); macOS: Metal,
   OpenGL; Linux: EGL, GLX, Vulkan (experimental)) or **CPU**. On Windows also **Graphics
@@ -2008,8 +2030,7 @@ audio effects after it keep running and keep their settings; saved with the proj
   the next start go back to Automatic and say so. Also **Settings: Graphics** in the palette.
 - **Editing**: **Add a note with** — Double click (default) or Single click on empty piano-roll
   grid with the Select tool. **Label every note in the piano roll** — the keys column names every note
-  instead of only C (off by default; very short rows keep C only). **Side panel** — Left
-  (default) or Right for the clip editors' side panel. **Fade audio clips when
+  instead of only C (off by default; very short rows keep C only). **Fade audio clips when
   splitting** — on by default; a split then writes a 4 ms fade at the cut, which the corner
   handles can drag longer or shorter. **Open the detail panel when you select a track or
   clip** (off by default: a double-click opens it).
@@ -2033,8 +2054,6 @@ audio effects after it keep running and keep their settings; saved with the proj
   text (application menu, open and save panels) follows the language from the next start. The
   Remote phone page, MCP tool descriptions and logs are not translated.
 - **Shortcuts**: every keyboard shortcut, editable (custom keys, conflicts, reset); mouse gestures for reference.
-- **Experimental**: switches for features still being tried out, off by default and read at
-  start (the page says when a change waits for the next start). The first is **Scripting**.
 - Settings, logs and autosaves live in `~/Library/Application Support/Nota/` (macOS) and
   `%APPDATA%\Nota` (Windows).
 
@@ -2042,10 +2061,23 @@ audio effects after it keep running and keep their settings; saved with the proj
 
 ## MCP / AI control
 
+For hosted plug-ins, `get_plugin_params` accepts `offset` and `limit` (1–256).
+Set `details` to true for display text, category and named edit support.
+Use `category` to filter before paging. Serum 2 instrument mappings cover
+oscillators, filters, envelopes, lfos, macros and global controls. Unmapped
+parameters appear under `other`. Pass the exact supported name as `control`
+instead of `paramIndex` to `set_plugin_param` with a normalized value from 0 to 1.
+Index access remains available for other plug-ins.
+
 A built-in **MCP server** (over HTTP, loopback `127.0.0.1` only) lets an AI (Claude Desktop
 or Claude Code) write music directly in the open Nota project. Enable it in Settings →
 AI control (MCP); it is off by default. Every edit goes through undo and
 appears in the UI immediately.
+
+For built-in effects, read `nota://devices/{kind}` using the numeric kind from
+`list_device_kinds`. For example, `nota://devices/3` lists Delay text and command
+IDs. Clients without resource support can call `get_device_text` with the
+track ID, device index and `id = -1`. Reading a guide runs no command.
 
 Coverage:
 - **Transport**: play/stop, tempo, time signature, loop, metronome, loop record mode
@@ -2129,12 +2161,39 @@ Coverage:
   survey the controller's CCs and notes, view and edit bindings (range, inversion,
   deletion), and enter learn mode.
 
+### Selecting MCP toolsets
+
+Launch Nota with `--mcp-toolsets=mixer,plugins` to expose mixing and plug-in
+controls together with the core tools. The MCP switch in Settings still
+controls whether the server runs. Restart Nota to change selections.
+
+| Toolset | Operations |
+| --- | --- |
+| `core` (always included) | Project overview, undo, redo and transport |
+| `project` | Sections and saved versions |
+| `arrangement` | Track editing, MIDI clips, routing and automation |
+| `session` | Session clips and scenes |
+| `mixer` | Track and master levels, pan, sends, returns, inputs and meters |
+| `devices` | Audio effects, MIDI effects and effect racks |
+| `instruments` | Instruments, sampler, kits and instrument racks |
+| `library` | Samples and presets |
+| `plugins` | Hosted plug-ins |
+| `controllers` | Controllers and MIDI hardware |
+| `export` | Master and stem exports |
+| `ai` | Stem separation, model listing and audio-to-MIDI |
+| `settings` | Engine information, preview and themes |
+| `scripting` | Script tools, custom devices and enabled user tools when scripting is available |
+
+Use `--mcp-toolsets=core` for the smallest list. Omitting the option or using
+`--mcp-toolsets=all` keeps the normal catalog. Supply the option once. Empty
+or unknown group names prevent server startup and produce a log entry.
+This option affects external MCP clients only. It leaves the built-in
+Assistant and existing feature gates unchanged. It does not provide a
+security boundary or make the session read-only.
+
 ---
 
 ## Scripts and your own tools
-
-An experimental feature: everything below is offered only with Settings › Experimental ›
-**Scripting** on (off by default). With it off a project's custom devices still open and play.
 
 - **Scripts panel** on the right, above the Assistant (View → Scripts, the title-bar key, the
   palette's Show scripts); with both open they split the height (drag the splitter, double-click
@@ -2228,6 +2287,17 @@ An experimental feature: everything below is offered only with Settings › Expe
   `custom/samples/<fingerprint>.wav` and named by fingerprint in the instrument's state, so
   undo and opening a project load them again. A new script takes over with no voices while
   the old ones fade out over 10 ms. The card counts sounding voices against the script's.
+- **Saved custom devices and sharing**: a custom device card's own menu section — **Save**
+  (under the device's name, replacing that copy), **Save as…** (renames the source, a new
+  copy), **Export…** — keeps devices in the data folder's `scripting/devices/library/` as
+  `<id>.notadevice` (JSON: format, version, id, kind, name, author, version, description,
+  source). The browser lists them in a **Patch** section after Built-in and Plug-ins on their
+  kind's tab; double-click or drag adds one with its source. Patch rows: Export…, Import
+  device…, Delete (to the trash); palette **Import custom device…**. User tools export and
+  import as `.notatool` from the Scripts panel. Imports stay untrusted until allowed; a newer
+  format, a file that is not one, or a kind that does not match its source is refused. A
+  project copy that differs from the kept one is never replaced silently: **Update library** /
+  **Update project** on a tool, **Use the saved version** on a device's card.
 
 ---
 

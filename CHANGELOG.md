@@ -24,12 +24,68 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 
 ### Added
 
+- **Piano roll lanes fold away**: drag the divider above the lanes well down past the
+  smallest usable height, or press the new **Lanes** chip in the clip editor's header, to
+  fold the velocity, expression and controller lanes into a thin handle so the notes take
+  the room; click the handle or drag it up to bring the lanes back. The folded state is
+  remembered across restarts (#1231).
+- **Arrangement audio clip stretch**: Alt/Option-drag either edge of an audio clip to
+  time-stretch it faster or slower while preserving pitch and keeping the opposite edge
+  fixed (#1222).
+- **Settings → Layout**: a new page with a live preview of the main window. Dock the
+  Detail panel at the **Bottom** (full width, as before) or in the **Center** (under the
+  Arrangement or Session only, so the browser runs full height; a docked Mixer moves with
+  it) (#1308).
+- The browser panel can now sit on the **right** of the main window, from Settings →
+  Layout — with the same fold, resize and reset behaviour, its icon rail hugging the
+  window's right edge, and the preview on the page follows. The default keeps it on the
+  left (#624).
+
+### Changed
+
+- **Linux** uses native Wayland when available and falls back to X11 automatically.
+  Updated Avalonia to 12.2.2 (#978).
+
+- Plain-dragging an audio clip edge in the Arrangement now stops at the clip's source
+  bounds instead of auto-enabling warp; hold Alt/Option while dragging an edge to
+  time-stretch intentionally (#1222).
+- The track-header side (Left / Right) moved from Settings → Appearance, and the clip
+  editor panel side from Settings → Editing, to Settings → Layout. Your saved choices are
+  kept (#1308).
+
+### Fixed
+
+- The Arrangement track-header and Master volume sliders (and every other `MiniFader`:
+  mixer sends, Session mixer, quantize strength) follow a horizontal drag along the bar —
+  right raises the value — like the other horizontal sliders; a vertical drag still works
+  as on a knob and Shift/Ctrl/⌘ stays fine (#1311).
+- An audio import from the previous project no longer overwrites the status bar after New or Open (#1247).
+
+- Recording an audio track from another track's input no longer drops the source's silent gaps: takes keep their full length and later notes stay on their beats (#1325).
+- Drawing with the Draw tool in the Bend, Pressure or Slide lane (or the inline bend in the note grid) and going back over beats already drawn now replaces them, instead of stacking a second pass as zigzag vertical lines (#1329).
+- Nota Aurora's LFO preview uses the same waveform and Sample & Hold sequence as the instrument (#1301).
+- The Sampler and Twin LFO previews draw the instrument's waveform and show its live phase (#1301).
+- Auto Filter's LFO preview uses the effect's Sample & Hold sequence, stereo phase and smoothing (#1301).
+- Orbit, Chorus, Flanger, Phaser, Keys and Twin Mod FX draw their modulation curves from the engine (#1301).
+- Modular Track shows the addressed parameter port for incoming CV from another track (#1301).
+- Modular rejects a pending CV connection when the source or destination device has changed (#1301).
+
+## [0.63.1] — 2026-12-17
+
+### Added
+
+- **Detail panel tabs** in Settings → Appearance lets you choose icons (default) or text for Devices, Pattern and Clip.
+- MCP clients can page and filter hosted plug-in parameters and edit 30 verified
+  Serum 2 instrument controls by name through the existing plug-in tools (#1171).
+
 - Adaptive snap grids now subdivide down to 1/16384 as you zoom in across the
   Arrangement, Piano Roll and audio clip editor, with deeper horizontal zoom
   to inspect and align down to sample level while keeping fixed grid steps at
   1/32 through 4 bars (#1256).
 - Open the DSP meter to inspect buffer load, dropouts and RAM usage. The Advanced
   tab shows logical CPUs by core and separates the audio callback from render workers (#1273).
+- Choose which MCP tools external clients see at launch, for example
+  `--mcp-toolsets=mixer,plugins`. The default keeps all available tools (#1171).
 - Preview a metronome pattern at project tempo while stopped. Edit up to 32 numbered
   clicks and save a pattern with its sounds beside the preset picker (#1273).
 - Choose Overdub or Replace from the arrow beside Record. The docked MIDI editor
@@ -47,10 +103,6 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
 - LILT pitch sliders preview changes as you drag. Generate again for a fresh take
   without stacking earlier generated vibrato on the note (#1240).
 
-- **Settings › Experimental** (specs/127). A new page for features that are still being tried
-  out, one switch each, off by default; a change applies the next time Nota starts. The
-  first is **Scripting**: the Scripts panel, your own tools and custom devices below appear
-  only with it on. A project that already holds custom devices still opens and plays them.
 - **Custom audio effects** (specs/127). **Custom audio effect** (browser › Audio effects ›
   Custom) is an effect you write: a short script in a JavaScript subset with `params`, `state`
   and a `process(l, r)` that runs for every sample, from a library of filters, delay buffers,
@@ -112,6 +164,17 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
   samples. A new one starts with two detuned saws through a
   filter. Applying a script fades the old voices out over 10 ms; the card shows the sounding
   voices against the script's, and the editor header its voice count.
+- **Saving and sharing custom devices and tools** (specs/127). Right-click a custom device's
+  card: **Save** keeps it under its name (saving again replaces that copy), **Save as…** asks
+  for a new name and keeps a new one, and **Export…** writes it to a `.notadevice` file. Saved
+  devices are listed in the browser's new **Patch** section, after Built-in and Plug-ins on the
+  tab of their kind; double-click or drag one to put it on a track. A Patch row's menu has
+  **Export…**, **Import device…** and **Delete**, and **Import custom device…** is in the
+  command palette. In the Scripts panel, **Import…** reads a `.notatool` file and a tool's menu
+  has **Export…**. Anything imported stays off until you allow it. When a project's copy of a
+  tool or device differs from the one you keep, nothing is replaced on its own: a project's
+  tool offers **Update library** / **Update project**, and a device's card **Use the saved
+  version**.
 - **Scripts and your own tools** (specs/127). A new **Scripts** panel on the right, above
   the Assistant (both can be open at once; View → Scripts or the title-bar key), runs
   JavaScript that calls any of Nota's MCP operations as `nota.<operation>()`; a run is
@@ -148,7 +211,22 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
   script** prints the JavaScript it runs as. A failed run marks the box it stopped at. The
   Assistant can draft a patch (`draft_tool_patch`) for you to allow.
 
+### Changed
+
+- MCP clients can look up text and command IDs by device kind or through
+  `get_device_text` with ID -1, reducing the initial tool list size (#1171).
+- The Clip editor opens taller and remembers manual resizing across launches.
+
 ### Fixed
+
+- **VST3 instrument notes hanging on Stop** (#1183). Hosted plug-in instruments now send
+  explicit MIDI Note-Off events for every sounding pitch on each active channel before the
+  CC 123 fallback when transport stops, so VST3 instruments that do not map CC 123 release
+  their voices cleanly.
+- Double-clicking empty space in a Session track header opens Devices. Double-click the name to rename the track.
+- **Switching to a saved version** (#1247). Two quick clicks on Switch in the History tab
+  used to switch twice and load the project twice. A second request while a switch is
+  running is now ignored.
 - **Arrangement clip minimum trim length** (#1255). Trimming or resizing audio and MIDI
   clips can now shorten them below a 1/16 note down to the active grid subdivision (all the
   way to 1/16384 in adaptive mode) or freely when snap is off, including unwarped, reversed
@@ -237,6 +315,8 @@ Entry categories: `Added`, `Changed`, `Fixed`, `Removed`.
   audio envelopes and automation; double-click it to straighten it.
 
 ### Changed
+
+- The articulation map editor now has a collapsible library, numbered MIDI actions, floating help and a keyboard preview for keyswitches (#1266).
 - **A lighter clip editor** (#1224). The MIDI and audio clip editors fit on one header
   row, with a status line for the hint and the selection or file details. Their settings
   move into one side panel with a section rail — Clip, Notes, Scale, Display and Generate

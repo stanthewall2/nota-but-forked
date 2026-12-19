@@ -163,7 +163,8 @@ public partial class MainWindow
         DetailMaximizeBtn.IsVisible = resizable;
         var row = _detailRow;
         row.MinHeight = DetailMinimumHeight;
-        double h = Math.Max(row.MinHeight, honorPersist && _detailHeight > 120 ? _detailHeight : height);
+        double saved = _vm?.Settings.Current.ClipDockHeight ?? 0;
+        double h = Math.Max(row.MinHeight, honorPersist && saved >= 120 ? saved : height);
         row.Height = new GridLength(h);
         DetailSplitter.IsVisible = resizable;
         DetailPanel.IsVisible = true;
@@ -266,7 +267,7 @@ public partial class MainWindow
         DetailClipBtn.IsChecked = true;
         DetailDevicesBtn.IsChecked = false;
         DetailPatternBtn.IsChecked = false;
-        ShowDetail(250, honorPersist: true);
+        ShowDetail(DetailHost.ClipDefaultHeight, honorPersist: true);
     }
 
     private void ShowSessionSlot(int trackId, int scene)
@@ -647,7 +648,7 @@ public partial class MainWindow
         DetailClipBtn.IsChecked = true;
         DetailDevicesBtn.IsChecked = false;
         DetailPatternBtn.IsChecked = false;
-        ShowDetail(250, honorPersist: true);
+        ShowDetail(DetailHost.ClipDefaultHeight, honorPersist: true);
     }
 
     // Piano-roll audition (#46/#47) plays into the clip's own track, armed or not. Not while
@@ -1118,7 +1119,7 @@ public partial class MainWindow
         DetailClipBtn.IsChecked = true;
         DetailDevicesBtn.IsChecked = false;
         DetailPatternBtn.IsChecked = false;
-        ShowDetail(250, honorPersist: true);
+        ShowDetail(DetailHost.ClipDefaultHeight, honorPersist: true);
     }
 
     // The time signature's numerator changed (typed, a project load, a launched scene): every
@@ -1546,7 +1547,7 @@ public partial class MainWindow
 
     private void InitBottomPanels()
     {
-        MidiClipToolbar.Connect(DetailBody, DetailToolbar, DetailTabs, DetailChipHost,
+        _setDetailTabText = MidiClipToolbar.Connect(DetailBody, DetailToolbar, DetailTabs, DetailChipHost,
             DetailTrackActions, DetailPopOut, DetailMaximizeBtn, DetailClose);
         _baseWindowMinHeight = MinHeight;
         var rows = BodyGrid.RowDefinitions;
@@ -1556,7 +1557,12 @@ public partial class MainWindow
         LayoutBottomPanels();
         BodyGrid.SizeChanged += (_, e) => { if (e.HeightChanged) FitBottomPanels(); };
         MixerSplitter.DragCompleted += (_, _) => OnMixerHeightDragged();
-        DetailSplitter.DragCompleted += (_, _) => { if (!_mixerDocked) _detailWanted = _detailRow.ActualHeight; OnDevicesSplitterDragged(); };
+        DetailSplitter.DragCompleted += (_, _) =>
+        {
+            if (!_mixerDocked) _detailWanted = _detailRow.ActualHeight;
+            Detail.RememberEditorHeight(_detailRow.ActualHeight);
+            OnDevicesSplitterDragged();
+        };
         // However the Detail panel is hidden or shown (close, pop-out, a tab, a menu), the
         // Mixer takes back or gives up the room; and the edge follows the splitter.
         DetailPanel.PropertyChanged += (_, e) =>
@@ -1571,10 +1577,10 @@ public partial class MainWindow
         DetailEdge.PointerPressed += OnDetailEdgePressed;
         DetailEdge.PointerMoved += OnDetailEdgeMoved;
         DetailEdge.PointerReleased += OnDetailEdgeReleased;
-        OnDoubleClick(DetailSplitter, ResetDetailHeight);
-        OnDoubleClick(DetailEdge, ResetDetailHeight);
+        OnDoubleClick(DetailSplitter, Detail.ResetHeight);
+        OnDoubleClick(DetailEdge, Detail.ResetHeight);
         OnDoubleClick(MixerSplitter, ResetMixerHeight);
-        OnDoubleClick(BrowserSplitter, ResetBrowserWidth);
+        OnDoubleClick(BrowserSplitter, Body.ResetBrowserWidth);
     }
 
     // Double-click a panel edge: the panel goes back to its default size (#305). Taken in the
@@ -1586,16 +1592,6 @@ public partial class MainWindow
             reset();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
-
-    // The tab's own height (ShowDetail's), forgetting the one the Clip tab remembered.
-    private void ResetDetailHeight()
-    {
-        if (_detailMaximized || !DetailPanel.IsVisible) return;
-        _detailHeight = 0;
-        _detailWanted = _detailDefault;
-        _detailRow.Height = new GridLength(_detailDefault);
-        FitBottomPanels();
-    }
 
     // --- the clip editor filling the window (#304) --------------------------------------------
     //
@@ -1625,7 +1621,7 @@ public partial class MainWindow
     {
         if (on == _detailMaximized) return;
         _detailMaximized = on;
-        BrowserGrid.IsVisible = !on;
+        Body.Maximize(on);
         _mainRow.MinHeight = on ? 0 : 120;
         _mainRow.Height = on ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         _detailRow.Height = on ? new GridLength(1, GridUnitType.Star) : new GridLength(_detailWanted > 120 ? _detailWanted : _detailDefault);
@@ -1693,9 +1689,7 @@ public partial class MainWindow
         e.Handled = true;
         double h = _detailRow.Height.IsAbsolute ? _detailRow.Height.Value : _detailRow.ActualHeight;
         _detailWanted = h;
-        // As the splitter's drag does: only the Clip tab remembers its height (#53).
-        bool clipActive = DetailBody.Content is ClipEditorView or AudioClipEditorView or Pattern.PatternView;
-        if (clipActive && h > 120) _detailHeight = h;
+        Detail.RememberEditorHeight(h);
     }
 
     private void LayoutBottomPanels()
@@ -1726,6 +1720,7 @@ public partial class MainWindow
         Grid.SetRow(DetailEdge, detail);
         MixerSplitter.IsVisible = mixer;
         MixerPanel.IsVisible = mixer;
+        Body.PlaceBottomPanels(rows.Count);
         SyncDetailEdge();
         FitBottomPanels();
     }
@@ -1865,6 +1860,6 @@ public partial class MainWindow
         DetailClipBtn.IsChecked = true;
         DetailDevicesBtn.IsChecked = false;
         DetailPatternBtn.IsChecked = false;
-        ShowDetail(250, honorPersist: true);
+        ShowDetail(DetailHost.ClipDefaultHeight, honorPersist: true);
     }
 }

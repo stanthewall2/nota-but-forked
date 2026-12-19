@@ -12,8 +12,8 @@ using Nota.Presentation.Preferences;
 
 namespace Nota.App.Features.Preferences;
 
-/// <summary>The track-header side (#72) and, on Windows / Linux, the in-window menu row (#518)
-/// of Settings → Appearance. One view model per pane follows saved changes while the pane is
+/// <summary>The Detail tab labels and, on Windows / Linux, the in-window menu row (#518) of
+/// Settings → Appearance (the track-header side moved to Layout, specs/138). One view model per pane follows saved changes while the pane is
 /// on screen, so a change from the View menu repaints an open pane. macOS keeps the system menu
 /// bar, so <paramref name="hasMenuKey"/> leaves its selector out.</summary>
 internal static class AppearanceSection
@@ -21,19 +21,18 @@ internal static class AppearanceSection
     internal static Control Build(AppearanceViewModel model, bool hasMenuKey,
         Func<string, Control, Control> row, Func<string, Control> caption)
     {
-        var headers = Segmented(
-            (false, Loc.T("preferences.left")), (true, Loc.T("preferences.right")),
-            () => model.HeadersRight, model.ChooseHeadersRight);
+        var tabs = Segmented(
+            (false, Loc.T("preferences.detail_icons")), (true, Loc.T("preferences.detail_text")),
+            () => model.DetailTabText, model.ChooseDetailTabText);
         var host = new StackPanel
         {
             Spacing = 10,
             Children =
             {
-                row(Loc.T("preferences.track_headers"), headers.Control),
-                row("", caption(Loc.T("preferences.which_side_of_the_arrangement"))),
+                row(Loc.T("preferences.detail_tabs"), tabs.Control),
             },
         };
-        var pickers = new List<Segment> { headers };
+        var pickers = new List<Segment> { tabs };
         if (hasMenuKey)
         {
             var menu = Segmented(
