@@ -31,7 +31,20 @@ jobs:
           def res(f,fn): s=open(f).read(); open(f,'w').write(pat.sub(fn,s))
           A='src/managed/Nota.App/'; N='src/native/nota.engine/'
           res(A+'ClipPropsView.cs',lambda m:m[1])
-          res(A+'Nota.App.csproj',lambda m:m[1]+'  </ItemGroup>\n\n'+m[2])
+          import subprocess
+          _cp=A+'Nota.App.csproj'
+          subprocess.run(['git','checkout','HEAD','--',_cp],check=True)
+          _ours=open(_cp,encoding='utf-8').read()
+          _adr=subprocess.check_output(['git','show','FETCH_HEAD:'+_cp],text=True,encoding='utf-8')
+          _i=_adr.index('  <!-- Android build (-p:NotaAndroid=true)'); _j=_adr.index("<ItemGroup Condition=\"'$(NotaAndroid)' != 'true'\">"); _j=_adr.index('</ItemGroup>',_j)+len('</ItemGroup>\n')
+          _blk=_adr[_i:_j]; _ver=re.search(r'<PackageReference Include="Avalonia" Version="([^"]+)"',_ours).group(1)
+          _blk=re.sub(r'(Include="Avalonia\.Android" Version=)"[^"]+"',r'\1"'+_ver+'"',_blk)
+          _ours=_ours.replace('</Project>','\n'+_blk+'\n</Project>',1)
+          for _p in ('Avalonia.Desktop','Avalonia.Wayland'):
+              _ours=re.sub(r'(<PackageReference Include="'+_p+r'" Version="[^"]+")( ?/>)',lambda m:m[1]+' Condition="\'$(NotaAndroid)\' != \'true\'"'+m[2],_ours)
+          _ours=_ours.replace("<NotaCopyNative Condition=\"'$(NotaTargetMac)' == 'true' or '$(NotaTargetWin)' == 'true' or '$(NotaTargetLinux)' == 'true'\">","<NotaCopyNative Condition=\"'$(NotaAndroid)' != 'true' and ('$(NotaTargetMac)' == 'true' or '$(NotaTargetWin)' == 'true' or '$(NotaTargetLinux)' == 'true')\">")
+          open(_cp,'w',encoding='utf-8').write(_ours)
+          res('src/managed/Nota.Mcp/Nota.Mcp.csproj',lambda m:m[2]+''.join(l+'\n' for l in m[1].splitlines() if 'FrameworkReference' not in l))
           res(A+'TrackInspectorView.cs',lambda m:m[2]+'        var track = _tracks.FindById(id);\n')
           def appres(m):
               if 'static void Shutdown(' in m[1]: return m[1]+m[2]
@@ -120,6 +133,15 @@ jobs:
                       p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
                       if _pat.search(t): open(p,'w',encoding='utf-8').write(_pat.sub('(Window?)null',t)); _n+=1
           assert _n>=2,_n
+          _p2=re.compile(r'TopLevel\.GetTopLevel\((\w+)\) is not Window (\w+)\b')
+          for d,_,fs in os.walk(A):
+              for f in fs:
+                  if f.endswith('.cs') and f!='WindowOf.cs' and '/obj' not in d and '/bin' not in d:
+                      p=os.path.join(d,f); t=open(p,encoding='utf-8').read()
+                      if _p2.search(t): open(p,'w',encoding='utf-8').write(_p2.sub(r'Avalonia.VisualTree.VisualExtensions.FindAncestorOfType<Window>(\1) is not { } \2',t))
+          for _d,_,_fs in os.walk('src'):
+              for _f in _fs:
+                  if _f.endswith(('.csproj','.props','.axaml')) and '/obj' not in _d and '/bin' not in _d: md.parse(os.path.join(_d,_f))
           PY
           python3 x.py
           cat > p.py <<'PY'
